@@ -127,7 +127,8 @@ export class PalettePreviewCard extends Component {
     if (!this.pendingEntry) return;
     this.content = this.buildContent(this.pendingEntry);
     this.hasContent = true;
-    this.positionCard(kCardWidth, this.computeHeight(kCardWidth));
+    const cardW = theme.scaledInt(kCardWidth);
+    this.positionCard(cardW, this.computeHeight(cardW));
     this.setVisible(true);
     this.toFront();
     this.repaint();
@@ -1181,26 +1182,26 @@ export class PalettePreviewCard extends Component {
     const c = this.content;
     const innerW = width - kPadX * 2 - 4;
     let y = kPadY;
-    y += 22;
-    if (c.signature) y += 18;
+    y += theme.scaled(22);
+    if (c.signature) y += theme.scaled(18);
     y += 6;
     if (c.plot.kind === Kind.RangeGauge) y += kGaugeHeight + 10;
     else if (c.plot.kind !== Kind.None) y += kPlotHeight + 10;
     if (c.description) y += makeWrappedText(c.description, theme.font(12.5), theme.text, innerW, 2).getHeight() + 10;
     if (c.inputs.length) {
-      y += 16;
+      y += theme.scaled(16);
       for (const inp of c.inputs) {
-        y += 16;
+        y += theme.scaled(16);
         if (inp.description) y += makeWrappedText(inp.description, theme.font(11.5), theme.textDim, innerW - 10, 1.5).getHeight() + 2;
         y += 4;
       }
       y += 4;
     }
     if (c.formula) {
-      y += 15;
+      y += theme.scaled(15);
       y += makeWrappedText(c.formula, theme.mono(11.5), theme.text, innerW - 14, 1.5).getHeight() + 12 + 8;
     }
-    if (c.usageHint) y += 22;
+    if (c.usageHint) y += theme.scaled(22);
     y += kPadY - 2;
     return Math.ceil(y);
   }
@@ -1217,24 +1218,26 @@ export class PalettePreviewCard extends Component {
     const innerW = this.getWidth() - leftX - kPadX;
     let y = kPadY;
     {
+      const titleH = theme.scaled(22), badgeH = theme.scaled(19);
       const badgeFont = theme.font(10.5, true);
       const badgeTextW = Math.ceil(badgeFont.getStringWidthFloat(c.groupName.toUpperCase()));
-      const badgeW = badgeTextW + (c.hasIcon ? 34 : 18);
-      const badgeRect = new Rectangle(leftX + innerW - badgeW, y + 1, badgeW, 19);
-      g.setColour(c.colour.withAlpha(0.16)); theme.fillBox(g, badgeRect, 9.5);
-      g.setColour(c.colour.withAlpha(0.45)); theme.strokeBox(g, badgeRect, 9.5, 0.9);
+      const badgeW = badgeTextW + (c.hasIcon ? theme.scaled(34) : theme.scaled(18));
+      const badgeRect = new Rectangle(leftX + innerW - badgeW, y + 1, badgeW, badgeH);
+      g.setColour(c.colour.withAlpha(0.16)); theme.fillBox(g, badgeRect, badgeH * 0.5);
+      g.setColour(c.colour.withAlpha(0.45)); theme.strokeBox(g, badgeRect, badgeH * 0.5, 0.9);
       const badgeInner = badgeRect.reduced(6, 0);
-      if (c.hasIcon) { drawPaletteIcon(g, c.icon, badgeInner.removeFromLeft(11).withSizeKeepingCentre(11, 11), c.colour); badgeInner.removeFromLeft(4); }
+      if (c.hasIcon) { const ic = theme.scaled(11); drawPaletteIcon(g, c.icon, badgeInner.removeFromLeft(ic).withSizeKeepingCentre(ic, ic), c.colour); badgeInner.removeFromLeft(4); }
       g.setColour(c.colour.brighter(0.35)); g.setFont(badgeFont);
       g.drawText(c.groupName.toUpperCase(), badgeInner, Justification.centredLeft, false);
       g.setColour(c.colour.brighter(0.45)); g.setFont(theme.font(16.5, true));
-      g.drawText(c.title, new Rectangle(leftX, y - 1, innerW - badgeW - 8, 22), Justification.centredLeft, true);
-      y += 22;
+      g.drawText(c.title, new Rectangle(leftX, y - 1, innerW - badgeW - 8, titleH), Justification.centredLeft, true);
+      y += titleH;
     }
     if (c.signature) {
+      const sigH = theme.scaled(18);
       g.setColour(theme.text.withAlpha(0.78)); g.setFont(theme.mono(12));
-      g.drawText(c.signature, new Rectangle(leftX, y, innerW, 17), Justification.centredLeft, true);
-      y += 18;
+      g.drawText(c.signature, new Rectangle(leftX, y, innerW, sigH - 1), Justification.centredLeft, true);
+      y += sigH;
     }
     y += 6;
     if (c.plot.kind === Kind.RangeGauge) { this.drawPlot(g, new Rectangle(leftX, y, innerW, kGaugeHeight)); y += kGaugeHeight + 10; }
@@ -1245,17 +1248,18 @@ export class PalettePreviewCard extends Component {
       y += tl.getHeight() + 10;
     }
     if (c.inputs.length) {
+      const lineH = theme.scaled(16);
       g.setColour(theme.textDim); g.setFont(theme.font(10.5, true));
-      g.drawText('INPUTS', new Rectangle(leftX, y, innerW, 14), Justification.centredLeft, false);
-      y += 16;
+      g.drawText('INPUTS', new Rectangle(leftX, y, innerW, lineH - 2), Justification.centredLeft, false);
+      y += lineH;
       for (const inp of c.inputs) {
         const nameFont = theme.mono(12);
         const nameW = nameFont.getStringWidthFloat(inp.name) + 6;
         g.setColour(c.colour.brighter(0.4)); g.setFont(nameFont);
-        g.drawText(inp.name, new Rectangle(leftX, y, nameW + 4, 15), Justification.centredLeft, false);
+        g.drawText(inp.name, new Rectangle(leftX, y, nameW + 4, lineH - 1), Justification.centredLeft, false);
         g.setColour(theme.textFaint.brighter(0.2)); g.setFont(theme.mono(11));
-        g.drawText('= ' + inp.defaultExpr, new Rectangle(leftX + nameW + 4, y + 0.5, innerW - nameW - 4, 15), Justification.centredLeft, true);
-        y += 16;
+        g.drawText('= ' + inp.defaultExpr, new Rectangle(leftX + nameW + 4, y + 0.5, innerW - nameW - 4, lineH - 1), Justification.centredLeft, true);
+        y += lineH;
         if (inp.description) {
           const tl = makeWrappedText(inp.description, theme.font(11.5), theme.textDim, innerW - 10, 1.5);
           tl.draw(g, new Rectangle(leftX + 10, y, innerW - 10, tl.getHeight() + 2));
@@ -1266,9 +1270,10 @@ export class PalettePreviewCard extends Component {
       y += 4;
     }
     if (c.formula) {
+      const lblH = theme.scaled(15);
       g.setColour(theme.textDim); g.setFont(theme.font(10.5, true));
-      g.drawText(c.formulaLabel, new Rectangle(leftX, y, innerW, 14), Justification.centredLeft, false);
-      y += 15;
+      g.drawText(c.formulaLabel, new Rectangle(leftX, y, innerW, lblH - 1), Justification.centredLeft, false);
+      y += lblH;
       const tl = makeWrappedText(c.formula, theme.mono(11.5), c.colour.brighter(0.35), innerW - 14, 1.5);
       const boxH = tl.getHeight() + 12;
       const box = new Rectangle(leftX, y, innerW, boxH);
@@ -1282,7 +1287,7 @@ export class PalettePreviewCard extends Component {
       g.drawHorizontalLine(Math.trunc(y), leftX, leftX + innerW);
       y += 5;
       g.setColour(theme.textFaint.brighter(0.18)); g.setFont(theme.font(10.5));
-      g.drawText(c.usageHint, new Rectangle(leftX, y, innerW, 15), Justification.centredLeft, true);
+      g.drawText(c.usageHint, new Rectangle(leftX, y, innerW, theme.scaled(15)), Justification.centredLeft, true);
     }
   }
 
@@ -1292,7 +1297,7 @@ export class PalettePreviewCard extends Component {
     g.setColour(theme.outline); theme.strokeBox(g, area, 6, 1);
     if (pl.kind === Kind.RangeGauge) { this.drawRangeGauge(g, area.reduced(10, 6)); return; }
     const inner = area.reduced(8, 5);
-    const topBar = inner.removeFromTop(14);
+    const topBar = inner.removeFromTop(theme.scaled(14));
     let captionRight = topBar.getRight();
     if (pl.kind === Kind.Curves) {
       let rx = topBar.getRight();
@@ -1317,15 +1322,16 @@ export class PalettePreviewCard extends Component {
     g.setColour(theme.textDim); g.setFont(theme.font(10.5));
     g.drawText(pl.caption, topBar.withRight(Math.max(topBar.x + 40, captionRight)), Justification.centredLeft, true);
     inner.removeFromTop(3);
-    const bottomBar = inner.removeFromBottom(12);
+    const bottomBar = inner.removeFromBottom(theme.scaled(12));
     g.setColour(theme.textFaint); g.setFont(theme.font(9.5));
     if (pl.xLabelLeft) g.drawText(pl.xLabelLeft, bottomBar, Justification.centredLeft, false);
     if (pl.xLabelRight) g.drawText(pl.xLabelRight, bottomBar, Justification.centredRight, false);
     if (pl.yLabelTop || pl.yLabelBottom) {
-      const yCol = inner.removeFromLeft(28);
+      const yCol = inner.removeFromLeft(theme.scaled(28));
+      const yLblH = theme.scaled(11);
       g.setColour(theme.textFaint); g.setFont(theme.font(9));
-      if (pl.yLabelTop) g.drawText(pl.yLabelTop, yCol.withHeight(11), Justification.topRight, false);
-      if (pl.yLabelBottom) g.drawText(pl.yLabelBottom, yCol.withTop(yCol.getBottom() - 11), Justification.bottomRight, false);
+      if (pl.yLabelTop) g.drawText(pl.yLabelTop, yCol.withHeight(yLblH), Justification.topRight, false);
+      if (pl.yLabelBottom) g.drawText(pl.yLabelBottom, yCol.withTop(yCol.getBottom() - yLblH), Justification.bottomRight, false);
       inner.removeFromLeft(4);
     }
     if (pl.kind === Kind.Curves) this.drawCurvesPlot(g, inner);

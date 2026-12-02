@@ -16,6 +16,7 @@ async function start() {
   theme.apply(proc.uiTheme);
   theme.setCustomColours(proc.uiMainColour ? Colour.fromString(proc.uiMainColour) : null,
     proc.uiSecondColour ? Colour.fromString(proc.uiSecondColour) : null);
+  theme.setUiScale(proc.uiScale);
 
   const root = new Component('root');
   const lf = new LookAndFeel();
@@ -67,6 +68,7 @@ async function start() {
 
   const { FD2Editor } = await import('./ui/editor.js');
   const editor = new FD2Editor(proc, lf);
+  window.fd2.editor = editor;
   root.addAndMakeVisible(editor);
   root.resized = () => editor.setBounds(root.getLocalBounds());
   root.resized();

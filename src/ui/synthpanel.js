@@ -73,13 +73,13 @@ class FrameRoutesView extends Component {
     for (let i = 0; i < kNumFrameRoutes; ++i) sig += this.proc.frameRouteTarget(i) + ':' + roundToInt(this.proc.frameRouteAmount(i) * 1000) + ';';
     if (sig !== this.signature) { this.signature = sig; this.repaint(); }
   }
-  resized() { this.chip.setBounds(this.getLocalBounds().removeFromTop(18).removeFromLeft(64)); }
+  resized() { this.chip.setBounds(this.getLocalBounds().removeFromTop(theme.scaledInt(18)).removeFromLeft(theme.scaledInt(64))); }
   paint(g) {
     const used = this.usedRoutes();
     if (used.length === 0) {
       g.setColour(theme.textFaint);
       g.setFont(theme.font(10.5));
-      g.drawFittedText('Drag FRAME to a knob\nor right-click one', this.getLocalBounds().withTrimmedTop(22), Justification.topLeft, 2);
+      g.drawFittedText('Drag FRAME to a knob\nor right-click one', this.getLocalBounds().withTrimmedTop(theme.scaledInt(22)), Justification.topLeft, 2);
       return;
     }
     used.forEach((route, k) => {
@@ -130,11 +130,11 @@ class FrameRoutesView extends Component {
     const used = this.usedRoutes();
     used.forEach((route, k) => { if (this.barBounds(this.rowBounds(k)).contains(e.getPosition())) this.proc.setFrameRouteAmount(route, 0.5); });
   }
-  nameWidth() { return Math.min(60, Math.trunc(this.getWidth() * 2 / 5)); }
+  nameWidth() { return Math.min(theme.scaledInt(60), Math.trunc(this.getWidth() * 2 / 5)); }
   usedRoutes() { const out = []; for (let i = 0; i < kNumFrameRoutes; ++i) if (this.proc.frameRouteTarget(i) !== FrameTarget.None) out.push(i); return out; }
-  rowBounds(k) { return new Rectangle(0, 21 + k * 16, this.getWidth(), 15); }
-  crossBounds(row) { return row.withLeft(row.getRight() - 12); }
-  barBounds(row) { return row.withTrimmedLeft(this.nameWidth() + 2).withTrimmedRight(14).reduced(0, 1); }
+  rowBounds(k) { const rowH = theme.scaledInt(16); return new Rectangle(0, theme.scaledInt(21) + k * rowH, this.getWidth(), rowH - 1); }
+  crossBounds(row) { return row.withLeft(row.getRight() - theme.scaledInt(12)); }
+  barBounds(row) { return row.withTrimmedLeft(this.nameWidth() + 2).withTrimmedRight(theme.scaledInt(14)).reduced(0, 1); }
   showMenu(route) {
     const current = this.proc.frameRouteAmount(route);
     const m = new PopupMenu();
@@ -149,7 +149,16 @@ class FrameRoutesView extends Component {
   }
 }
 
+const kKnobDialHeight = 56;
+
 export class SynthPanel extends Component {
+  static preferredHeight() {
+    const headerH = theme.scaledInt(18);
+    const knobColH = theme.scaledInt(14) + kKnobDialHeight + theme.scaledInt(14);
+    const extraColH = theme.scaledInt(20) + 4 + theme.scaledInt(24) + 4 + theme.scaledInt(24);
+    return 12 + 8 + headerH + Math.max(knobColH, extraColH);
+  }
+
   constructor(proc) {
     super('synthPanel');
     this.proc = proc;
@@ -161,7 +170,7 @@ export class SynthPanel extends Component {
     this.knobs = []; this.chips = []; this.combos = []; this.toggles = []; this.groups = [];
 
     const group = (tab, title, ks, extras = [], extraWidth = 0, knobW = 58) => {
-      this.groups.push({ tab, title, knobs: ks, extras, knobWidth: knobW, width: ks.length * knobW + extraWidth + 16, bounds: new Rectangle() });
+      this.groups.push({ tab, title, knobs: ks, extras, knobWidth: knobW, extraWidth, width: ks.length * knobW + extraWidth + 16, bounds: new Rectangle() });
     };
     const chip = (desc, text, tip) => { const c = new ModChip(desc, text, theme.accentBlue); c.setTooltip(tip); this.chips.push(c); return c; };
     const K = (id, label, tip) => this.makeKnob(id, label, tip);
@@ -221,9 +230,19 @@ export class SynthPanel extends Component {
     this.startTimerHz(30);
   }
 
+  lookAndFeelChanged() {
+    const f = theme.font(11);
+    const valW = theme.scaledInt(54), valH = theme.scaledInt(14);
+    for (const k of this.knobs) {
+      k.label.setFont(f);
+      k.slider.setTextBoxStyle(Slider.TextBoxBelow, false, valW, valH);
+    }
+    this.repaint();
+  }
+
   makeKnob(paramId, text, tooltip) {
     const k = new Knob();
-    k.slider.setTextBoxStyle(Slider.TextBoxBelow, false, 54, 14);
+    k.slider.setTextBoxStyle(Slider.TextBoxBelow, false, theme.scaledInt(54), theme.scaledInt(14));
     k.slider.setTooltip(tooltip);
     k.slider.setColour(CI.Slider.textBoxTextColourId, theme.textDim);
     k.slider.setColour(CI.Slider.textBoxOutlineColourId, Colours.transparentBlack);
@@ -322,13 +341,13 @@ export class SynthPanel extends Component {
     for (const grp of this.groups) {
       if (grp.tab !== this.currentTab) continue;
       theme.drawGroup(g, grp.bounds.toFloat(), 6);
-      theme.drawSectionTitle(g, grp.bounds.reduced(8, 4).removeFromTop(16), grp.title);
+      theme.drawSectionTitle(g, grp.bounds.reduced(8, 4).removeFromTop(theme.scaledInt(16)), grp.title);
     }
   }
 
   resized() {
     const area = this.getLocalBounds().reduced(6, 6);
-    const tabCol = area.removeFromLeft(60);
+    const tabCol = area.removeFromLeft(Math.min(Math.trunc(area.w / 8), theme.scaledInt(60)));
     area.removeFromLeft(6);
     const tabGap = 4;
     const tabH = Math.trunc((tabCol.h - tabGap * 2) / 3);
@@ -337,27 +356,38 @@ export class SynthPanel extends Component {
       tabCol.removeFromTop(tabGap);
     }
     let total = 0, visibleCount = 0;
-    for (const grp of this.groups) if (grp.tab === this.currentTab) { total += grp.width; ++visibleCount; }
+    for (const grp of this.groups) {
+      if (grp.tab === this.currentTab) {
+        const extrasW = grp.extraWidth > 0 ? theme.scaledInt(grp.extraWidth) : 0;
+        grp.width = grp.knobs.length * grp.knobWidth + extrasW + 16;
+        total += grp.width;
+        ++visibleCount;
+      }
+    }
     if (visibleCount > 1) total += (visibleCount - 1) * 6;
     const scale = total > area.w ? area.w / total : 1.0;
+    const headerH = theme.scaledInt(18), labelH = theme.scaledInt(14), valH = theme.scaledInt(14);
+    const chipH = theme.scaledInt(20), ctrlH = theme.scaledInt(24);
     for (const grp of this.groups) {
       if (grp.tab !== this.currentTab) continue;
       const w = Math.trunc(grp.width * scale);
       grp.bounds = area.removeFromLeft(w);
       area.removeFromLeft(6);
       const inner = grp.bounds.reduced(6, 4);
-      inner.removeFromTop(18);
+      inner.removeFromTop(headerH);
       const knobW = Math.max(38, Math.trunc(grp.knobWidth * scale));
       for (const k of grp.knobs) {
         const cell = inner.removeFromLeft(knobW);
-        k.label.setBounds(cell.removeFromTop(14));
-        k.slider.setBounds(cell);
+        k.label.setBounds(cell.removeFromTop(labelH));
+        // Keep the rotary knob height fixed even when labels/extras grow with UI scale.
+        const sliderH = Math.min(cell.h, kKnobDialHeight + valH);
+        k.slider.setBounds(cell.removeFromTop(sliderH));
       }
       const column = inner.reduced(2, 0);
       for (const c of grp.extras) {
         if (c === this.routesView) { c.setBounds(column); continue; }
-        const h = c instanceof ModChip ? 20 : 24;
-        c.setBounds(column.removeFromTop(h));
+        const h = c instanceof ModChip ? chipH : ctrlH;
+        c.setBounds(column.removeFromTop(Math.min(h, column.h)));
         column.removeFromTop(4);
       }
     }

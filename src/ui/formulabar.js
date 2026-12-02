@@ -7,20 +7,17 @@ import { TextButton, TextEditor, PopupMenu, PopupMenuOptions, ColourIds as CI } 
 import { printFormula } from '../core/printer.js';
 import { findNode } from '../core/node.js';
 
-const kLabelWidth = 86;
-const kButtonWidth = 60;
-const lineHeight = 20;
+const labelWidth = () => theme.scaledInt(86);
+const buttonWidth = () => theme.scaledInt(60);
+const lineHeight = () => theme.scaledInt(20);
 
 export class FormulaBar extends Component {
   static kFoldedHeight = 24;
+  static foldedHeight() { return theme.scaledInt(FormulaBar.kFoldedHeight); }
 
   constructor(proc) {
     super('formulaBar');
     this.proc = proc;
-    this.codeFont = theme.mono(15);
-    this.foldedFont = theme.mono(12.5);
-    this.charWidth = theme.monoCharWidth(this.codeFont);
-    this.foldedCharWidth = theme.monoCharWidth(this.foldedFont);
     this.printed = printFormula(proc.document().state.root);
     this.treeIndex = -1; this.treeRootId = 0;
     this.charColours = [];
@@ -28,7 +25,7 @@ export class FormulaBar extends Component {
     this.error = '';
 
     this.editor = new TextEditor();
-    this.editor.setFont(this.codeFont);
+    this.updateFonts();
     this.editor.setMultiLine(false);
     this.editor.setReturnKeyStartsNewLine(false);
     this.editor.setColour(CI.TextEditor.backgroundColourId, theme.background);
@@ -49,15 +46,24 @@ export class FormulaBar extends Component {
     this.documentChanged();
   }
 
+  updateFonts() {
+    this.codeFont = theme.mono(15);
+    this.foldedFont = theme.mono(12.5);
+    this.charWidth = theme.monoCharWidth(this.codeFont);
+    this.foldedCharWidth = theme.monoCharWidth(this.foldedFont);
+    this.editor?.setFont(this.codeFont);
+  }
+  lookAndFeelChanged() { this.updateFonts(); this.repaint(); }
+
   isFolded() { return this.proc.uiFormulaFolded && !this.editing; }
   charsPerLine() { return Math.max(10, Math.trunc(this.textArea().w / (this.isFolded() ? this.foldedCharWidth : this.charWidth))); }
   textArea() {
-    if (this.isFolded()) return this.getLocalBounds().reduced(10, 0).withTrimmedLeft(kLabelWidth).withTrimmedRight(6);
-    return this.getLocalBounds().reduced(10, 8).withTrimmedLeft(kLabelWidth).withTrimmedRight(kButtonWidth + 10);
+    if (this.isFolded()) return this.getLocalBounds().reduced(10, 0).withTrimmedLeft(labelWidth()).withTrimmedRight(6);
+    return this.getLocalBounds().reduced(10, 8).withTrimmedLeft(labelWidth()).withTrimmedRight(buttonWidth() + 10);
   }
   foldArea() {
-    const r = this.getLocalBounds().withWidth(10 + kLabelWidth - 8);
-    return this.isFolded() ? r : r.withHeight(8 + lineHeight + 2);
+    const r = this.getLocalBounds().withWidth(10 + labelWidth() - 8);
+    return this.isFolded() ? r : r.withHeight(8 + lineHeight() + 2);
   }
   setFolded(f) {
     if (this.proc.uiFormulaFolded === f) return;
@@ -69,11 +75,11 @@ export class FormulaBar extends Component {
   relayoutParent() { if (this.parent) this.parent.resized(); }
 
   preferredHeight(width) {
-    if (this.isFolded()) return FormulaBar.kFoldedHeight;
-    const usable = Math.max(100, width - 20 - kLabelWidth - kButtonWidth - 10);
+    if (this.isFolded()) return FormulaBar.foldedHeight();
+    const usable = Math.max(100, width - 20 - labelWidth() - buttonWidth() - 10);
     const perLine = Math.max(10, Math.trunc(usable / this.charWidth));
     const lines = Math.min(4, Math.max(1, Math.trunc((this.printed.text.length + perLine - 1) / perLine)));
-    return 16 + lines * lineHeight + (this.error ? 16 : 0);
+    return 16 + lines * lineHeight() + (this.error ? theme.scaledInt(16) : 0);
   }
 
   documentChanged() {
@@ -111,10 +117,11 @@ export class FormulaBar extends Component {
     g.setColour(theme.outline);
     g.drawHorizontalLine(this.getHeight() - 1, 0, this.getWidth());
     const folded = this.isFolded();
-    const labelRow = folded ? this.getLocalBounds().reduced(6, 0).removeFromLeft(kLabelWidth + 4)
-      : this.getLocalBounds().reduced(6, 8).removeFromLeft(kLabelWidth + 4).removeFromTop(lineHeight);
+    const lh = lineHeight(), lw = labelWidth();
+    const labelRow = folded ? this.getLocalBounds().reduced(6, 0).removeFromLeft(lw + 4)
+      : this.getLocalBounds().reduced(6, 8).removeFromLeft(lw + 4).removeFromTop(lh);
     const overFold = this.isMouseOver() && this.foldArea().contains(this.getMouseXYRelative());
-    theme.drawDisclosure(g, labelRow.removeFromLeft(12).toFloat(), !folded, overFold ? theme.text : theme.textFaint);
+    theme.drawDisclosure(g, labelRow.removeFromLeft(theme.scaledInt(12)).toFloat(), !folded, overFold ? theme.text : theme.textFaint);
     labelRow.removeFromLeft(2);
     theme.drawSectionTitle(g, labelRow, this.treeIndex >= 0 ? 'Sketch ' + (this.treeIndex + 1) : 'Formula',
       this.treeIndex >= 0 ? theme.accentBlue : theme.textDim, false);
@@ -138,7 +145,7 @@ export class FormulaBar extends Component {
       if (this.error) {
         g.setColour(theme.danger);
         g.setFont(theme.font(12));
-        g.drawText(this.error, this.textArea().withTop(this.editor.getBottom() + 2).withHeight(16), Justification.centredLeft, true);
+        g.drawText(this.error, this.textArea().withTop(this.editor.getBottom() + 2).withHeight(theme.scaledInt(16)), Justification.centredLeft, true);
       }
       return;
     }
@@ -153,7 +160,7 @@ export class FormulaBar extends Component {
         const lineEnd = Math.min(span.end, (line + 1) * perLine);
         const x = area.x + (i - line * perLine) * this.charWidth;
         const w = (lineEnd - i) * this.charWidth;
-        theme.fillBox(g, x - 1, area.y + line * lineHeight, w + 2, lineHeight, 3);
+        theme.fillBox(g, x - 1, area.y + line * lh, w + 2, lh, 3);
         i = lineEnd;
       }
     }
@@ -163,17 +170,17 @@ export class FormulaBar extends Component {
       const line = Math.trunc(i / perLine);
       if (line >= maxLines) break;
       const x = area.x + (i - line * perLine) * this.charWidth;
-      const y = area.y + line * lineHeight;
+      const y = area.y + line * lh;
       g.setColour(this.charColours[i]);
       const ellipsis = line === maxLines - 1 && i === (line + 1) * perLine - 1 && text.length > maxLines * perLine;
-      g.drawText(ellipsis ? '…' : text[i], Math.trunc(x), y, Math.trunc(this.charWidth) + 2, lineHeight, Justification.centredLeft, false);
+      g.drawText(ellipsis ? '…' : text[i], Math.trunc(x), y, Math.trunc(this.charWidth) + 2, lh, Justification.centredLeft, false);
     }
   }
 
   resized() {
     const area = this.getLocalBounds().reduced(10, 8);
-    this.editButton.setBounds(area.removeFromRight(kButtonWidth).removeFromTop(24));
-    this.editor.setBounds(this.textArea().withHeight(26));
+    this.editButton.setBounds(area.removeFromRight(buttonWidth()).removeFromTop(theme.scaledInt(24)));
+    this.editor.setBounds(this.textArea().withHeight(theme.scaledInt(26)));
   }
 
   charIndexAt(p) {
@@ -184,7 +191,7 @@ export class FormulaBar extends Component {
       const index = Math.trunc((p.x - area.x) / this.foldedCharWidth);
       return index >= 0 && index < n ? index : -1;
     }
-    const line = Math.trunc((p.y - area.y) / lineHeight);
+    const line = Math.trunc((p.y - area.y) / lineHeight());
     const col = Math.trunc((p.x - area.x) / this.charWidth);
     const index = line * this.charsPerLine() + col;
     return index >= 0 && index < n ? index : -1;

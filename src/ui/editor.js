@@ -5,7 +5,7 @@ import { Rectangle, Point } from './juce/geometry.js';
 import { Justification } from './juce/graphics.js';
 import { Colour } from './juce/colour.js';
 import {
-  TooltipWindow, PopupMenu, PopupMenuOptions, MidiKeyboardComponent, MidiKeyboardState, ColourSelector, TextButton, CallOutBox,
+  TooltipWindow, PopupMenu, PopupMenuOptions, MidiKeyboardComponent, MidiKeyboardState, ColourSelector, Slider, TextButton, CallOutBox,
   ColourIds as CI,
 } from './juce/widgets.js';
 import { FD2Processor } from '../plugin/processor.js';
@@ -89,18 +89,94 @@ class ColourPickerPanel extends Component {
   }
   paint(g) {
     g.setColour(theme.textDim);
-    theme.drawSectionTitle(g, this.mainPicker.getBounds().withY(6).withHeight(18), 'Main');
-    theme.drawSectionTitle(g, this.secondPicker.getBounds().withY(6).withHeight(18), 'Second');
+    const h = theme.scaledInt(18);
+    theme.drawSectionTitle(g, this.mainPicker.getBounds().withY(6).withHeight(h), 'Main');
+    theme.drawSectionTitle(g, this.secondPicker.getBounds().withY(6).withHeight(h), 'Second');
   }
   resized() {
     const r = this.getLocalBounds().reduced(10);
-    const bottom = r.removeFromBottom(26);
-    this.reset.setBounds(bottom.removeFromRight(70));
-    r.removeFromTop(20);
+    const bottom = r.removeFromBottom(theme.scaledInt(26));
+    this.reset.setBounds(bottom.removeFromRight(theme.scaledInt(70)));
+    r.removeFromTop(theme.scaledInt(20));
     r.removeFromBottom(6);
     this.mainPicker.setBounds(r.removeFromLeft(260));
     r.removeFromLeft(10);
     this.secondPicker.setBounds(r);
+  }
+}
+
+/** Granular UI text/button scaler with slider, presets and default reset. */
+class UiScalePanel extends Component {
+  constructor(initialScale, onChange) {
+    super('uiScalePicker');
+    this.onChange = onChange;
+    this.currentScale = initialScale;
+    this.slider = new Slider(Slider.LinearHorizontal, Slider.NoTextBox);
+    this.slider.setRange(theme.kMinUiScale, theme.kMaxUiScale, 0.01);
+    this.slider.setDoubleClickReturnValue(true, theme.kDefaultUiScale);
+    this.slider.setValue(initialScale, false);
+    this.slider.setTooltip('Drag to scale fonts, buttons and menus (double-click: reset)');
+    this.slider.onValueChange = () => this.apply(this.slider.getValue());
+    this.addAndMakeVisible(this.slider);
+
+    this.presetValues = [0.85, 1.0, 1.15, 1.25, 1.5, 1.75];
+    this.presetButtons = this.presetValues.map((p) => {
+      const b = new TextButton(Math.round(p * 100) + '%');
+      b.setWantsKeyboardFocus(false);
+      b.onClick = () => { this.slider.setValue(p, false); this.apply(p); };
+      this.addAndMakeVisible(b);
+      return b;
+    });
+
+    this.reset = new TextButton('Reset');
+    this.reset.setWantsKeyboardFocus(false);
+    this.reset.setTooltip('Reset to default (' + Math.round(theme.kDefaultUiScale * 100) + '%)');
+    this.reset.onClick = () => { this.slider.setValue(theme.kDefaultUiScale, false); this.apply(theme.kDefaultUiScale); };
+    this.addAndMakeVisible(this.reset);
+
+    this.updatePresets();
+    this.setSize(jlimit(330, 500, theme.scaledInt(360)), jlimit(152, 236, theme.scaledInt(162)));
+  }
+  apply(s) {
+    this.currentScale = jlimit(theme.kMinUiScale, theme.kMaxUiScale, Math.round(s * 100) / 100);
+    this.updatePresets();
+    this.onChange?.(this.currentScale);
+    this.repaint();
+  }
+  updatePresets() {
+    this.presetButtons.forEach((b, i) => b.setToggleState(Math.abs(this.currentScale - this.presetValues[i]) < 0.005, false));
+  }
+  paint(g) {
+    const r = this.getLocalBounds().reduced(12, 10);
+    const top = r.removeFromTop(Math.max(18, Math.trunc(this.getHeight() / 8)));
+    theme.drawSectionTitle(g, top.withTrimmedRight(64), 'UI size');
+    g.setColour(theme.accent);
+    g.setFont(theme.mono(13));
+    g.drawText(Math.round(this.currentScale * 100) + '%', top, Justification.centredRight, false);
+    g.setColour(theme.textDim);
+    g.setFont(theme.font(11));
+    g.drawText('Scales text & buttons; keeps views and knobs fixed', r.removeFromTop(Math.max(16, Math.trunc(this.getHeight() / 9))), Justification.centredLeft, true);
+    const bottom = this.getLocalBounds().reduced(12, 10).removeFromBottom(this.reset.getHeight());
+    g.setColour(theme.textFaint);
+    g.setFont(theme.font(11));
+    g.drawText('75% - 200%   (default ' + Math.round(theme.kDefaultUiScale * 100) + '%)', bottom.withTrimmedRight(this.reset.getWidth() + 8), Justification.centredLeft, true);
+  }
+  resized() {
+    const r = this.getLocalBounds().reduced(12, 10);
+    r.removeFromTop(Math.max(18, Math.trunc(this.getHeight() / 8)) + Math.max(16, Math.trunc(this.getHeight() / 9)) + 4);
+    const btnH = jlimit(24, 34, Math.trunc(this.getHeight() / 6));
+    const bottom = r.removeFromBottom(btnH);
+    this.reset.setBounds(bottom.removeFromRight(jlimit(64, 110, Math.trunc(this.getWidth() / 5))));
+    r.removeFromBottom(8);
+    const presets = r.removeFromBottom(btnH);
+    const gap = 4, n = this.presetButtons.length;
+    const bw = Math.trunc((presets.w - gap * (n - 1)) / Math.max(1, n));
+    this.presetButtons.forEach((b, i) => {
+      b.setBounds(presets.removeFromLeft(i === n - 1 ? presets.w : bw));
+      presets.removeFromLeft(gap);
+    });
+    r.removeFromBottom(6);
+    this.slider.setBounds(r);
   }
 }
 
@@ -258,7 +334,7 @@ export class FD2Editor extends Component {
   resized() {
     const proc = this.proc;
     const area = this.getLocalBounds();
-    this.topBar.setBounds(area.removeFromTop(42));
+    this.topBar.setBounds(area.removeFromTop(jlimit(36, 76, theme.scaledInt(42))));
     const formulaShown = !proc.uiFormulaHidden;
     this.formulaBar.setVisible(formulaShown);
     if (formulaShown) this.formulaBar.setBounds(area.removeFromTop(this.formulaBar.preferredHeight(area.w)));
@@ -268,40 +344,43 @@ export class FD2Editor extends Component {
     this.synthFold.setFolded(synthFolded);
     this.keyboardComponent.setVisible(!keysFolded);
     this.synthPanel.setVisible(!synthFolded);
+    const foldH = FoldTab.foldedHeight();
+    const stripW = FoldTab.stripWidth();
     if (keysFolded && synthFolded) {
-      const bar = area.removeFromBottom(FoldTab.kFoldedHeight);
+      const bar = area.removeFromBottom(foldH);
       this.synthFold.setBounds(bar.removeFromLeft(Math.trunc(bar.w / 2)));
       this.keyboardFold.setBounds(bar);
     } else {
-      if (keysFolded) this.keyboardFold.setBounds(area.removeFromBottom(FoldTab.kFoldedHeight));
+      if (keysFolded) this.keyboardFold.setBounds(area.removeFromBottom(foldH));
       else {
         const row = area.removeFromBottom(58);
-        this.keyboardFold.setBounds(row.removeFromLeft(FoldTab.kStripWidth));
+        this.keyboardFold.setBounds(row.removeFromLeft(stripW));
         this.keyboardComponent.setBounds(row);
         this.keyboardComponent.setKeyWidth(this.keyboardComponent.getWidth() / 50);
       }
-      if (synthFolded) this.synthFold.setBounds(area.removeFromBottom(FoldTab.kFoldedHeight));
+      if (synthFolded) this.synthFold.setBounds(area.removeFromBottom(foldH));
       else {
-        const row = area.removeFromBottom(122);
-        this.synthFold.setBounds(row.removeFromLeft(FoldTab.kStripWidth));
+        const row = area.removeFromBottom(Math.min(Math.trunc(area.h / 3), SynthPanel.preferredHeight()));
+        this.synthFold.setBounds(row.removeFromLeft(stripW));
         this.synthPanel.setBounds(row);
       }
     }
-    this.statusArea = area.removeFromBottom(26);
+    this.statusArea = area.removeFromBottom(theme.scaledInt(26));
 
     const minHarmonics = 64, minPhase = 44, minWave = 150, minTree = 200, gap = 6;
     const phaseOpen = !this.phaseView.isCollapsed();
     const automaticPhase = 56;
     const wantedPhase = proc.uiPhaseHeight > 0 ? proc.uiPhaseHeight : automaticPhase;
-    const minPhaseBlock = phaseOpen ? minPhase + gap : HarmonicsView.kCollapsedHeight;
+    const phaseCollapsedH = HarmonicsView.collapsedHeight();
+    const minPhaseBlock = phaseOpen ? minPhase + gap : phaseCollapsedH;
     const minRow = minHarmonics + gap + minPhaseBlock + minWave;
-    const automaticHeight = jlimit(minRow, 470, Math.trunc(area.h / 2)) + (phaseOpen ? automaticPhase + gap : HarmonicsView.kCollapsedHeight);
+    const automaticHeight = jlimit(minRow, 470, Math.trunc(area.h / 2)) + (phaseOpen ? automaticPhase + gap : phaseCollapsedH);
     const wantedHeight = proc.uiPreviewHeight > 0 ? proc.uiPreviewHeight : automaticHeight;
     const rowHeight = jlimit(minRow, Math.max(minRow, area.h - minTree), wantedHeight);
     const previewRow = area.removeFromTop(rowHeight);
     this.rowSplitter.setBounds(area.removeFromTop(gap));
     const phaseBlock = phaseOpen ? jlimit(minPhase, Math.max(minPhase, rowHeight - minHarmonics - gap - minWave - gap), wantedPhase) + gap
-      : HarmonicsView.kCollapsedHeight;
+      : phaseCollapsedH;
     const automaticHarmonics = jlimit(minHarmonics, 150, Math.trunc((rowHeight - phaseBlock) * 3 / 10));
     const wantedHarmonics = proc.uiHarmonicsHeight > 0 ? proc.uiHarmonicsHeight : automaticHarmonics;
     const harmonicsHeight = jlimit(minHarmonics, Math.max(minHarmonics, rowHeight - phaseBlock - minWave - gap), wantedHarmonics);
@@ -314,8 +393,8 @@ export class FD2Editor extends Component {
     } else this.phaseView.setBounds(previewRow.removeFromTop(phaseBlock));
     this.preview.setBounds(previewRow);
 
-    this.palette.setBounds(area.removeFromLeft(230));
-    const right = area.removeFromRight(330);
+    this.palette.setBounds(area.removeFromLeft(Math.min(Math.trunc(area.w / 4), theme.scaledInt(230))));
+    const right = area.removeFromRight(Math.min(Math.trunc(area.w / 3), theme.scaledInt(330)));
     this.inspector.setBounds(right.removeFromTop(Math.max(170, Math.trunc(right.h * 3 / 5))));
     this.paramPanel.setBounds(right);
     this.tree.setBounds(area);
@@ -329,7 +408,7 @@ export class FD2Editor extends Component {
   layoutTipCard() {
     const id = this.tipCard.currentId();
     const welcome = id === 'welcome' || id === 'shortcuts';
-    const w = welcome ? 520 : 420;
+    const w = Math.min(this.getWidth() - 28, theme.scaledInt(welcome ? 520 : 420));
     const h = this.tipCard.preferredHeight(w);
     if (welcome) this.tipCard.setBounds(this.getLocalBounds().withSizeKeepingCentre(w, h));
     else this.tipCard.setBounds(this.getWidth() - w - 14, this.statusArea.y - h - 10, w, h);
@@ -391,6 +470,22 @@ export class FD2Editor extends Component {
     CallOutBox.launchAsynchronously(panel, anchor.getScreenBounds(), this);
   }
 
+  showUiScalePicker(anchor) {
+    const panel = new UiScalePanel(this.proc.uiScale, (scale) => this.applyUiScale(scale));
+    CallOutBox.launchAsynchronously(panel, anchor.getScreenBounds(), this);
+  }
+
+  applyUiScale(scale) {
+    const clamped = jlimit(theme.kMinUiScale, theme.kMaxUiScale, Math.round(scale * 100) / 100);
+    this.proc.uiScale = clamped;
+    theme.setUiScale(clamped);
+    this.proc.saveUiSettings();
+    sendLookAndFeelChange(this);
+    this.resized();
+    getDesktop().root.repaint();
+    this.proc.setStatus('UI size: ' + Math.round(clamped * 100) + '%');
+  }
+
   themeColoursChanged() {
     this.lookAndFeel.refreshColours();
     this.setKeyboardColours();
@@ -400,7 +495,7 @@ export class FD2Editor extends Component {
 
   showMainMenu(anchor) {
     const kUndo = 1, kRedo = 2, kInit = 10, kOpen = 20, kSave = 21, kSaveAs = 22, kSaveInit = 30, kResetInit = 31;
-    const kShowFormula = 40, kFoldFormula = 41, kShowSynth = 42, kShowKeyboard = 43, kColours = 59, kTheme = 60, kTemplate = 100;
+    const kShowFormula = 40, kFoldFormula = 41, kShowSynth = 42, kShowKeyboard = 43, kUiScale = 58, kColours = 59, kTheme = 60, kTemplate = 100;
     const kImport = 200, kImportSketch = 300;
     const proc = this.proc;
     const doc = proc.document();
@@ -447,10 +542,12 @@ export class FD2Editor extends Component {
     themes.addSeparator();
     themes.addItem(kColours, 'Colours...', theme.hasCustomColours());
     m.addSubMenu('Theme', themes);
+    m.addItem(kUiScale, 'UI size (' + Math.round(proc.uiScale * 100) + '%)...');
 
     m.showMenuAsync(new PopupMenuOptions().withTargetComponent(anchor), (r) => {
       if (r === 0) return;
       const p = this.proc;
+      if (r === kUiScale) { this.showUiScalePicker(anchor.isShowing() ? anchor : this); return; }
       if (r === kColours) { this.showColourPicker(anchor.isShowing() ? anchor : this); return; }
       if (r >= kTheme && r < kTheme + theme.numThemes()) {
         p.uiTheme = theme.themeId(r - kTheme);

@@ -254,31 +254,33 @@ class List extends Component {
       y += this.introHeight + 8;
     }
     const pillFont = theme.font(13);
+    const pillH = theme.scaledInt(25), pillPad = theme.scaledInt(18), hdrH = theme.scaledInt(18);
     const top = y;
     let x = 4, currentGroup = '';
     this.entries.forEach((e, i) => {
       if (this.showHeaders && (i === 0 || e.group !== currentGroup)) {
-        if (i > 0) y += 34;
-        this.headers.push({ group: e.group, bounds: new Rectangle(4, y, width - 8, 18) });
-        y += 22;
+        if (i > 0) y += pillH + 9;
+        this.headers.push({ group: e.group, bounds: new Rectangle(4, y, width - 8, hdrH) });
+        y += hdrH + 4;
         x = 4;
       }
       currentGroup = e.group;
-      const w = Math.min(width - 8, Math.ceil(pillFont.getStringWidthFloat(e.label)) + 18);
-      if (x + w > width - 4 && x > 4) { x = 4; y += 29; }
-      this.placed.push({ entry: i, bounds: new Rectangle(x, y, w, 25) });
+      const w = Math.min(width - 8, Math.ceil(pillFont.getStringWidthFloat(e.label)) + pillPad);
+      if (x + w > width - 4 && x > 4) { x = 4; y += pillH + 4; }
+      this.placed.push({ entry: i, bounds: new Rectangle(x, y, w, pillH) });
       x += w + 5;
     });
-    this.setSize(width, this.entries.length === 0 ? top + 120 : y + 25 + 8);
+    this.setSize(width, this.entries.length === 0 ? top + 120 : y + pillH + 8);
     this.repaint();
   }
   paint(g) {
     if (this.introHeight > 0) this.introLayout.draw(g, new Rectangle(4, 4, this.getWidth() - 8, this.introHeight));
+    const iconW = theme.scaledInt(16);
     for (const h of this.headers) {
       const group = findPaletteGroup(h.group);
       const colour = group ? group.colour : theme.textDim;
       const r = h.bounds.clone();
-      if (group) drawPaletteIcon(g, group.icon, r.removeFromLeft(16).toFloat().reduced(1.5), colour);
+      if (group) drawPaletteIcon(g, group.icon, r.removeFromLeft(iconW).toFloat().reduced(1.5), colour);
       r.removeFromLeft(6);
       g.setColour(colour);
       g.setFont(theme.font(11.5, true));
@@ -386,7 +388,8 @@ class Tiles extends Component {
       g.setColour(isOpen ? group.colour.withAlpha(0.9) : over && !dim ? group.colour.withAlpha(0.6) : theme.outline);
       theme.strokeBox(g, r, 5, isOpen ? 1.4 : 1);
       if (this.compact) {
-        drawPaletteIcon(g, group.icon, bounds.toFloat().withSizeKeepingCentre(16, 16), group.colour);
+        const ic = theme.scaled(16);
+        drawPaletteIcon(g, group.icon, bounds.toFloat().withSizeKeepingCentre(ic, ic), group.colour);
         if (this.searching && count > 0) {
           g.setColour(theme.text); g.setFont(theme.font(9.5, true));
           g.drawText(String(count), bounds.reduced(3, 1), Justification.topRight, false);
@@ -399,7 +402,7 @@ class Tiles extends Component {
         inner.removeFromLeft(6);
         if (this.searching && count > 0) {
           const badgeText = String(count);
-          const badge = inner.removeFromRight(badgeText.length * 7 + 8).reduced(0, 2).toFloat();
+          const badge = inner.removeFromRight(badgeText.length * theme.scaledInt(7) + theme.scaledInt(8)).reduced(0, 2).toFloat();
           g.setColour(group.colour.withAlpha(0.35)); theme.fillBox(g, badge, badge.h * 0.5);
           g.setColour(theme.text); g.setFont(theme.font(10.5, true));
           g.drawText(badgeText, badge, Justification.centred, false);
@@ -426,8 +429,8 @@ class Tiles extends Component {
   mouseUp(e) { const i = this.tileAt(e.getPosition()); if (i >= 0 && !e.mouseWasDraggedSinceMouseDown()) this.onClick?.(i); }
   static computeLayout(width, compact) {
     const groups = paletteGroups();
-    const gap = 3, cellH = compact ? 24 : 22, tierGap = compact ? 2 : 5;
-    const cols = compact ? Math.max(1, Math.trunc((width + gap) / (26 + gap))) : 2;
+    const gap = 3, cellH = compact ? theme.scaledInt(24) : theme.scaledInt(22), tierGap = compact ? 2 : 5;
+    const cols = compact ? Math.max(1, Math.trunc((width + gap) / (theme.scaledInt(26) + gap))) : 2;
     const cellW = Math.max(1, Math.trunc((width - (cols - 1) * gap) / cols));
     let tierRows = true;
     if (compact) {
@@ -458,7 +461,8 @@ class Tiles extends Component {
   }
 }
 
-const kDrawerHeaderHeight = 24, kMinDrawerHeight = 150, kMinIntroListHeight = 140;
+const drawerHeaderHeight = () => theme.scaledInt(24);
+const kMinDrawerHeight = 150, kMinIntroListHeight = 140;
 const closedHint = 'Pick a group above to see its blocks, or search.\n\nClick a block to apply it to the selected node, or drag it onto any node in the tree.';
 
 export class Palette extends Component {
@@ -569,11 +573,16 @@ export class Palette extends Component {
     if (this.searching()) this.search.setText('', true);
     else { this.openGroup = -1; this.refresh(); }
   }
+  lookAndFeelChanged() {
+    this.search.setFont(theme.font(13));
+    this.resized();
+    this.repaint();
+  }
   paint(g) {
     theme.drawPanel(g, this.getLocalBounds());
     g.setColour(theme.outline);
     g.drawVerticalLine(this.getWidth() - 1, 0, this.getHeight());
-    theme.drawSectionTitle(g, this.getLocalBounds().reduced(10, 6).removeFromTop(26).removeFromLeft(theme.sectionTitleWidth('Blocks') + 2), 'Blocks');
+    theme.drawSectionTitle(g, this.getLocalBounds().reduced(10, 6).removeFromTop(theme.scaledInt(26)).removeFromLeft(theme.sectionTitleWidth('Blocks') + 2), 'Blocks');
     if (this.drawerHeader.isEmpty()) return;
     const isSearching = this.searching();
     const preview = !isSearching && this.tiles.isCompact() && this.hoveredTile >= 0 && this.hoveredTile !== this.openGroup;
@@ -584,9 +593,10 @@ export class Palette extends Component {
     g.setColour(colour.withAlpha(preview ? 0.07 : 0.14)); theme.fillBox(g, r, 5);
     g.setColour(colour.withAlpha(preview ? 0.3 : 0.45)); theme.strokeBox(g, r, 5, 1);
     const area = this.drawerHeader.reduced(6, 0);
-    const iconArea = area.removeFromLeft(16).toFloat().withSizeKeepingCentre(14, 14);
+    const ic = theme.scaled(14);
+    const iconArea = area.removeFromLeft(theme.scaledInt(16)).toFloat().withSizeKeepingCentre(ic, ic);
     area.removeFromLeft(6);
-    const action = area.removeFromRight(40);
+    const action = area.removeFromRight(theme.scaledInt(42));
     g.setColour(theme.textDim); g.setFont(theme.font(11));
     g.drawText(isSearching ? 'clear' : preview ? 'open' : 'close', action, Justification.centredRight, false);
     if (group) {
@@ -602,18 +612,19 @@ export class Palette extends Component {
   }
   resized() {
     const area = this.getLocalBounds().reduced(8, 6);
-    const top = area.removeFromTop(26);
+    const top = area.removeFromTop(theme.scaledInt(26));
     top.removeFromLeft(theme.sectionTitleWidth('Blocks') + 10);
     this.search.setBounds(top);
     area.removeFromTop(6);
     const drawerOpen = this.searching() || this.openGroup >= 0;
     const width = area.w;
     const namedHeight = this.tiles.heightFor(width, false), compactHeight = this.tiles.heightFor(width, true);
-    const compact = drawerOpen ? area.h - namedHeight - 6 - kDrawerHeaderHeight - 4 < kMinDrawerHeight : namedHeight > area.h;
+    const hdrH = drawerHeaderHeight();
+    const compact = drawerOpen ? area.h - namedHeight - 6 - hdrH - 4 < kMinDrawerHeight : namedHeight > area.h;
     this.tiles.setBounds(area.removeFromTop(compact ? compactHeight : namedHeight));
     this.tiles.setCompact(compact);
     area.removeFromTop(6);
-    if (drawerOpen) { this.drawerHeader = area.removeFromTop(kDrawerHeaderHeight); area.removeFromTop(4); }
+    if (drawerOpen) { this.drawerHeader = area.removeFromTop(hdrH); area.removeFromTop(4); }
     else this.drawerHeader = new Rectangle();
     this.viewport.setBounds(area);
     this.list.setShowIntro(area.h >= kMinIntroListHeight);

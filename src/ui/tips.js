@@ -93,20 +93,21 @@ export class TipCard extends Component {
       { text: this.body, font: theme.font(13), colour: theme.text.withAlpha(0.9) },
     ], width, Justification.topLeft);
   }
-  preferredHeight(width) { return Math.ceil(this.layoutFor(width - 32).getHeight()) + 32 + 40; }
+  preferredHeight(width) { return Math.ceil(this.layoutFor(width - 32).getHeight()) + 32 + theme.scaledInt(40); }
   paint(g) {
     const r = this.getLocalBounds().toFloat().reduced(1);
     g.setColour(theme.panelRaised.brighter(0.06)); theme.fillBox(g, r, 8);
     g.setColour(theme.accent.withAlpha(0.7)); theme.strokeBox(g, r, 8, 1.5);
     theme.fillBox(g, r.withWidth(4).reduced(0, 10), 2);
-    this.layoutFor(this.getWidth() - 32).draw(g, this.getLocalBounds().toFloat().reduced(16, 14).withTrimmedBottom(36));
+    this.layoutFor(this.getWidth() - 32).draw(g, this.getLocalBounds().toFloat().reduced(16, 14).withTrimmedBottom(theme.scaled(36)));
   }
   resized() {
-    const buttons = this.getLocalBounds().reduced(14, 12).removeFromBottom(28);
-    this.gotIt.setBounds(buttons.removeFromRight(80));
+    const btnH = theme.scaledInt(28);
+    const buttons = this.getLocalBounds().reduced(14, 12).removeFromBottom(btnH);
+    this.gotIt.setBounds(buttons.removeFromRight(theme.scaledInt(80)));
     buttons.removeFromRight(8);
-    if (this.action.isVisible()) this.action.setBounds(buttons.removeFromRight(Math.min(150, this.action.getBestWidthForHeight(28) + 12)));
-    this.turnOff.setBounds(buttons.removeFromLeft(110));
+    if (this.action.isVisible()) this.action.setBounds(buttons.removeFromRight(Math.min(theme.scaledInt(150), this.action.getBestWidthForHeight(btnH) + 12)));
+    this.turnOff.setBounds(buttons.removeFromLeft(theme.scaledInt(110)));
   }
   lookAndFeelChanged() { this.gotIt.setColour(CI.TextButton.buttonColourId, theme.accent.withAlpha(0.3)); }
 }

@@ -16,8 +16,9 @@ const DEG = '°';
 
 function drawLegendSwatch(g, row, colour, text) {
   row = row.clone();
+  const sz = theme.scaledInt(8);
   g.setColour(colour);
-  theme.fillBox(g, row.removeFromLeft(8).withSizeKeepingCentre(8, 8).toFloat(), 2);
+  theme.fillBox(g, row.removeFromLeft(sz).withSizeKeepingCentre(sz, sz).toFloat(), 2);
   row.removeFromLeft(5);
   g.setFont(theme.font(11));
   g.drawText(text, row, Justification.centredLeft, true);
@@ -25,6 +26,7 @@ function drawLegendSwatch(g, row, colour, text) {
 
 export class HarmonicsView extends Component {
   static kCollapsedHeight = 22;
+  static collapsedHeight() { return theme.scaledInt(HarmonicsView.kCollapsedHeight); }
 
   constructor(proc, channel = HarmonicChannel.Levels) {
     super('harmonics');
@@ -61,10 +63,10 @@ export class HarmonicsView extends Component {
   }
   resized() {
     const area = this.getLocalBounds().reduced(10, this.isCollapsed() ? 0 : 6);
-    this.labelArea = area.removeFromLeft(Math.min(120, Math.trunc(area.w / 5)));
-    this.titleArea = this.isCollapsed() ? this.getLocalBounds() : this.labelArea.withHeight(18).expanded(4, 2);
+    this.labelArea = area.removeFromLeft(Math.min(theme.scaledInt(120), Math.trunc(area.w / 4)));
+    this.titleArea = this.isCollapsed() ? this.getLocalBounds() : this.labelArea.withHeight(theme.scaledInt(18)).expanded(4, 2);
     area.removeFromLeft(8);
-    this.barsArea = area.withTrimmedTop(2).withTrimmedBottom(13);
+    this.barsArea = area.withTrimmedTop(2).withTrimmedBottom(theme.scaledInt(13));
   }
   barAt(x) { const w = this.barsArea.w / kBars; return Math.min(kBars - 1, Math.max(0, Math.trunc((x - this.barsArea.x) / w))); }
   valueAt(y) {
@@ -76,18 +78,18 @@ export class HarmonicsView extends Component {
   shownValue(bar, stored) { return this.scaleByHarmonic && !this.isPhaseView() ? Math.min(1, stored * (bar + 1)) : stored; }
 
   paintTitle(g, labels) {
-    const row = labels.removeFromTop(18);
+    const row = labels.removeFromTop(theme.scaledInt(18));
     if (this.isPhaseView()) {
-      theme.drawDisclosure(g, row.removeFromLeft(12).toFloat(), true, theme.textDim);
+      theme.drawDisclosure(g, row.removeFromLeft(theme.scaledInt(12)).toFloat(), true, theme.textDim);
       row.removeFromLeft(3);
       theme.drawSectionTitle(g, row, 'Phase', null, false);
     } else theme.drawSectionTitle(g, row, 'Harmonics');
   }
   paintCollapsed(g) {
     const row = this.getLocalBounds().reduced(10, 0);
-    theme.drawDisclosure(g, row.removeFromLeft(12).toFloat(), false, theme.textDim);
+    theme.drawDisclosure(g, row.removeFromLeft(theme.scaledInt(12)).toFloat(), false, theme.textDim);
     row.removeFromLeft(3);
-    theme.drawSectionTitle(g, row.removeFromLeft(theme.sectionTitleWidth('Phase', false) + 4), 'Phase', null, false);
+    theme.drawSectionTitle(g, row.removeFromLeft(theme.sectionTitleWidth('Phase', false) + theme.scaledInt(4)), 'Phase', null, false);
     g.setColour(theme.textFaint);
     g.setFont(theme.font(10.5));
     g.drawText('click to expand', row, Justification.centredLeft, true);
@@ -101,8 +103,9 @@ export class HarmonicsView extends Component {
     const barW = this.barsArea.w / kBars;
     g.setColour(theme.textFaint);
     g.setFont(theme.font(10));
+    const numW = theme.scaled(24), numH = theme.scaled(12);
     for (const h of [1, 8, 16, 24, 32, 40, 48, 56, 64])
-      g.drawText(String(h), new Rectangle(this.barsArea.x + (h - 1) * barW, this.barsArea.getBottom() + 1, 24, 12), Justification.centredLeft);
+      g.drawText(String(h), new Rectangle(this.barsArea.x + (h - 1) * barW, this.barsArea.getBottom() + 1, numW, numH), Justification.centredLeft);
     this.paintHover(g);
   }
 
@@ -117,16 +120,17 @@ export class HarmonicsView extends Component {
     const number = String(this.hoverBar + 1);
     const numberW = numberFont.getStringWidthFloat(number);
     const valueW = this.hoverValue ? valueFont.getStringWidthFloat(this.hoverValue) + 6 : 0;
-    const w = numberW + valueW + (valueW > 0 ? 14 : 10), h = 13;
-    const x = Math.min(b.getRight() + 4 - w, Math.max(b.x - 4, column.getCentreX() - (numberW + 10) * 0.5));
+    const pad = theme.scaled(10);
+    const w = numberW + valueW + (valueW > 0 ? theme.scaled(14) : pad), h = theme.scaled(13);
+    const x = Math.min(b.getRight() + 4 - w, Math.max(b.x - 4, column.getCentreX() - (numberW + pad) * 0.5));
     const tag = new Rectangle(x, b.getBottom() + 1, w, h);
     g.setColour(theme.panel); g.fillRect(tag.expanded(2, 0));
     g.setColour(active); theme.fillBox(g, tag, h * 0.5);
     g.setColour(active.contrasting(0.85)); g.setFont(numberFont);
-    g.drawText(number, tag.withWidth(numberW + 10), Justification.centred, false);
+    g.drawText(number, tag.withWidth(numberW + pad), Justification.centred, false);
     if (valueW > 0) {
       g.setColour(active.contrasting(0.85).withAlpha(0.85)); g.setFont(valueFont);
-      g.drawText(this.hoverValue, tag.withTrimmedLeft(numberW + 13).withTrimmedRight(4), Justification.centredLeft, false);
+      g.drawText(this.hoverValue, tag.withTrimmedLeft(numberW + theme.scaled(13)).withTrimmedRight(4), Justification.centredLeft, false);
     }
   }
   setHoverBar(bar) { if (bar !== this.hoverBar) { this.hoverBar = bar; this.repaint(); } }
@@ -135,13 +139,14 @@ export class HarmonicsView extends Component {
     if (!this.isPhaseView()) return;
     const b = this.barsArea;
     g.setFont(theme.font(9.5));
+    const dw = theme.scaled(32), dh = theme.scaled(10);
     for (let q = 1; q <= 3; ++q) {
       const y = b.getBottom() - b.h * q / 4;
       g.setColour(theme.outline.withAlpha(q === 2 ? 0.9 : 0.5));
       g.drawHorizontalLine(Math.trunc(y), b.x, b.getRight());
       if (b.h >= 44) {
         g.setColour(theme.textFaint.withAlpha(0.8));
-        g.drawText(q * 90 + DEG, new Rectangle(b.getRight() - 32, y - 11, 30, 10), Justification.centredRight);
+        g.drawText(q * 90 + DEG, new Rectangle(b.getRight() - dw - 2, y - dh - 1, dw, dh), Justification.centredRight);
       }
     }
   }
@@ -151,15 +156,21 @@ export class HarmonicsView extends Component {
     {
       const labels = this.labelArea.clone();
       this.paintTitle(g, labels);
-      drawLegendSwatch(g, labels.removeFromTop(15), derivedColour(), 'from the formula');
-      g.setFont(theme.font(11));
-      g.setColour(theme.textDim);
-      let where = 'frame ' + position.toFixed(2);
-      if (r && !r.usesFrame) where += ' (all frames alike)';
-      g.drawFittedText(where, labels.removeFromTop(28), Justification.topLeft, 2);
-      g.setColour(theme.textFaint);
-      g.setFont(theme.font(10.5));
-      g.drawFittedText(this.isPhaseView() ? 'no drawn node' : 'drag: new drawn node', labels, Justification.topLeft, Math.max(1, Math.trunc(labels.h / 12)));
+      if (labels.h >= theme.scaledInt(12))
+        drawLegendSwatch(g, labels.removeFromTop(theme.scaledInt(15)), derivedColour(), 'from the formula');
+      if (labels.h >= theme.scaledInt(13)) {
+        g.setFont(theme.font(11));
+        g.setColour(theme.textDim);
+        let where = 'frame ' + position.toFixed(2);
+        if (r && !r.usesFrame) where += ' (all frames alike)';
+        const frameLines = labels.h >= theme.scaledInt(26) ? 2 : 1;
+        g.drawFittedText(where, labels.removeFromTop(Math.min(labels.h, theme.scaledInt(frameLines === 2 ? 28 : 14))), Justification.topLeft, frameLines);
+      }
+      if (labels.h >= theme.scaledInt(13)) {
+        g.setColour(theme.textFaint);
+        g.setFont(theme.font(10.5));
+        g.drawFittedText('click: copy / draw new\nright-click: options', labels, Justification.topLeft, Math.max(1, Math.trunc(labels.h / Math.max(1, theme.scaledInt(12)))));
+      }
     }
     theme.drawPlotBackground(g, this.barsArea.toFloat().expanded(4, 3), 5);
     this.paintGrid(g);
@@ -192,13 +203,20 @@ export class HarmonicsView extends Component {
     {
       const labels = this.labelArea.clone();
       this.paintTitle(g, labels);
-      drawLegendSwatch(g, labels.removeFromTop(15), drawnColour(), 'drawn (this node)');
-      g.setFont(theme.font(11));
-      g.setColour(theme.textDim);
-      g.drawFittedText(this.isPhaseView() ? '0 to 360' + DEG + ', every frame' : 'same at every frame', labels.removeFromTop(28), Justification.topLeft, 2);
-      g.setColour(theme.textFaint);
-      g.setFont(theme.font(10.5));
-      g.drawFittedText('drag: draw\nright-click: options', labels, Justification.topLeft, Math.max(1, Math.trunc(labels.h / 12)));
+      if (labels.h >= theme.scaledInt(12))
+        drawLegendSwatch(g, labels.removeFromTop(theme.scaledInt(15)), drawnColour(), 'drawn (this node)');
+      if (labels.h >= theme.scaledInt(13)) {
+        g.setFont(theme.font(11));
+        g.setColour(theme.textDim);
+        const descLines = labels.h >= theme.scaledInt(26) ? 2 : 1;
+        g.drawFittedText(this.isPhaseView() ? '0 to 360' + DEG + ', every frame' : 'same at every frame',
+          labels.removeFromTop(Math.min(labels.h, theme.scaledInt(descLines === 2 ? 28 : 14))), Justification.topLeft, descLines);
+      }
+      if (labels.h >= theme.scaledInt(13)) {
+        g.setColour(theme.textFaint);
+        g.setFont(theme.font(10.5));
+        g.drawFittedText('drag: draw\nright-click: options', labels, Justification.topLeft, Math.max(1, Math.trunc(labels.h / Math.max(1, theme.scaledInt(12)))));
+      }
     }
     const field = this.barsArea.toFloat().expanded(4, 3);
     theme.drawPlotBackground(g, field, 5);
@@ -301,6 +319,38 @@ export class HarmonicsView extends Component {
     });
   }
 
+  showNewMenu() {
+    // The selected node's harmonics at the shown frame, as a drawn node's levels and phases.
+    let levels = [], phases = [];
+    const r = this.proc.latestRender();
+    if (r && r.viewHarmonics.length >= r.numFrames * kViewHarmonics && r.viewPhases.length >= r.numFrames * kViewHarmonics) {
+      const o = r.frameIndex(this.displayPosition()) * kViewHarmonics;
+      // Drawn levels top out at 1: scale down (keeping the shape) when louder.
+      let peak = 0;
+      for (let h = 0; h < kDrawnHarmonics; ++h) peak = Math.max(peak, r.viewHarmonics[o + h]);
+      if (peak > 1.0e-6) {
+        const scale = peak > 1 ? 1 / peak : 1;
+        levels = new Array(kDrawnHarmonics).fill(0);
+        phases = new Array(kDrawnHarmonics).fill(0);
+        for (let h = 0; h < kDrawnHarmonics; ++h) {
+          const a = r.viewHarmonics[o + h];
+          if (a < peak * 1.0e-5) continue; // below -100 dB: silence
+          levels[h] = Math.min(1, Math.max(0, Math.fround(a * scale)));
+          phases[h] = r.viewPhases[o + h];
+        }
+      }
+    }
+    const m = new PopupMenu();
+    m.addItem(1, 'Copy Harmonics', levels.length > 0);
+    m.addItem(2, 'Draw New');
+    m.showMenuAsync(new PopupMenuOptions().withTargetComponent(this).withMousePosition(), (res) => {
+      if (res === 0) return;
+      if (res === 1) this.proc.addDrawnNodeWith(levels, phases);
+      else this.proc.addDrawnNodeWith([], []);
+      this.repaint();
+    });
+  }
+
   mouseMove(e) {
     const overTitle = this.isPhaseView() && this.titleArea.contains(e.getPosition());
     this.setMouseCursor(overTitle ? MouseCursor.PointingHandCursor : MouseCursor.CrosshairCursor);
@@ -312,6 +362,11 @@ export class HarmonicsView extends Component {
     if (this.isCollapsed()) { this.setCollapsed(false); return; }
     if (e.mods.isPopupMenu()) { this.showMenu(this.barAt(e.x)); return; }
     if (this.isPhaseView() && this.titleArea.contains(e.getPosition())) { this.setCollapsed(true); return; }
+    // No drawn node to draw on: offer to copy these harmonics into a new one, or start an empty one.
+    if (!this.proc.selectedDrawnNode()) {
+      if (this.barsArea.expanded(4, 4).contains(e.getPosition())) this.showNewMenu();
+      return;
+    }
     this.drawing = true;
     this.lastBar = -1;
     this.proc.beginDrawing(this.channel);

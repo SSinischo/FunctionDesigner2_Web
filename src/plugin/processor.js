@@ -146,6 +146,7 @@ export class FD2Processor {
     this.uiCurveSnap = false; this.uiCurveGridColumns = 8; this.uiCurveGridRows = 4; this.uiCurveSmooth = 0;
     this.uiEditorWidth = -1; this.uiEditorHeight = -1;
     this.uiTheme = 'nocturne'; this.uiMainColour = null; this.uiSecondColour = null;
+    this.uiScale = 1.25;
     this.uiLaneHeights = new Map();
 
     this.audio = null; // { context, node }
@@ -646,6 +647,17 @@ export class FD2Processor {
       n[key] = result;
       if (added) this.fireTip('drawn');
       return EditResult.done(n.id, added ? 'Added drawn node' : phases ? 'Phases updated' : 'Drawing updated');
+    });
+  }
+
+  /** Adds a new drawn node ('+ drawn') with these levels and phases (both may be empty) and selects it. */
+  addDrawnNodeWith(levels, phases) {
+    this.edit(() => {
+      const n = this.addDrawnNode();
+      n.levels = levels;
+      n.phases = phases;
+      this.fireTip('drawn');
+      return EditResult.done(n.id, levels.length ? 'Harmonics copied' : 'Added drawn node');
     });
   }
 
@@ -1314,6 +1326,7 @@ export class FD2Processor {
     if (typeof ui.theme === 'string') this.uiTheme = ui.theme;
     this.uiMainColour = ui.mainColour || null;
     this.uiSecondColour = ui.secondColour || null;
+    if (typeof ui.uiScale === 'number') this.uiScale = lim(ui.uiScale, 0.75, 2.0);
   }
 
   saveUiSettings() {
@@ -1324,6 +1337,7 @@ export class FD2Processor {
       keyboardFolded: this.uiKeyboardFolded, curveSnap: this.uiCurveSnap, curveGridColumns: this.uiCurveGridColumns,
       curveGridRows: this.uiCurveGridRows, curveSmooth: this.uiCurveSmooth, editorWidth: this.uiEditorWidth,
       editorHeight: this.uiEditorHeight, theme: this.uiTheme, mainColour: this.uiMainColour, secondColour: this.uiSecondColour,
+      uiScale: this.uiScale,
     }));
   }
 }

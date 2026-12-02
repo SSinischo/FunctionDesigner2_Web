@@ -51,9 +51,9 @@ function drawProfile(g, r, p, colour, thickness, fill) {
 
 function layoutTile(area) {
   const inner = area.reduced(8, 6);
-  const header = inner.removeFromTop(16);
+  const header = inner.removeFromTop(theme.scaledInt(16));
   inner.removeFromTop(2);
-  const text = inner.removeFromBottom(jlimit(16, 30, Math.trunc(inner.h / 4)));
+  const text = inner.removeFromBottom(jlimit(theme.scaledInt(16), theme.scaledInt(30), Math.trunc(inner.h / 3)));
   const strip = inner.removeFromBottom(jlimit(10, 18, Math.trunc(inner.h / 5)));
   inner.removeFromBottom(4);
   return { header, wave: inner, strip, text };
@@ -672,55 +672,77 @@ export class MutateOverlay extends Component {
 
   resized() {
     const area = this.getLocalBounds().reduced(10);
-    const row1 = area.removeFromTop(28);
-    this.titleArea = row1.removeFromLeft(70);
-    this.cancelButton.setBounds(row1.removeFromRight(80));
+    const row1H = theme.scaledInt(28);
+    const row1 = area.removeFromTop(row1H);
+    this.titleArea = row1.removeFromLeft(theme.scaledInt(70));
+    this.cancelButton.setBounds(row1.removeFromRight(theme.scaledInt(80)));
     row1.removeFromRight(6);
-    this.againButton.setBounds(row1.removeFromRight(90));
+    this.againButton.setBounds(row1.removeFromRight(theme.scaledInt(90)));
     row1.removeFromRight(10);
     for (let i = this.crumbs.length; --i >= 0;) {
       const b = this.crumbs[i];
-      b.setBounds(row1.removeFromRight(Math.max(52, b.getBestWidthForHeight(24) + 8)).reduced(0, 2));
+      b.setBounds(row1.removeFromRight(Math.max(theme.scaledInt(52), b.getBestWidthForHeight(row1H - 4) + 8)).reduced(0, 2));
       row1.removeFromRight(2);
     }
     this.targetArea = row1.withTrimmedRight(8);
     area.removeFromTop(6);
-    const row2 = area.removeFromTop(26);
-    this.startLabelArea = row2.removeFromLeft(80);
-    this.yoursButton.setBounds(row2.removeFromLeft(100));
-    this.freshButton.setBounds(row2.removeFromLeft(118));
-    row2.removeFromLeft(24);
-    this.varyLabelArea = row2.removeFromLeft(40);
-    this.shapeButton.setBounds(row2.removeFromLeft(100));
-    this.motionButton.setBounds(row2.removeFromLeft(160));
-    this.anyButton.setBounds(row2.removeFromLeft(84));
-    area.removeFromTop(6);
-    const row3 = area.removeFromTop(30);
-    this.whereLabelArea = row3.removeFromLeft(164);
-    const bf = theme.font(12, true);
-    for (const b of this.whereButtons) {
-      const w = 40 + Math.round(bf.getStringWidthFloat(b.getButtonText())) + 12;
-      b.setBounds(row3.removeFromLeft(w));
-      row3.removeFromLeft(4);
+    const row2 = area.removeFromTop(theme.scaledInt(26));
+    this.startLabelArea = row2.removeFromLeft(theme.scaledInt(80));
+    let yoursW = theme.scaledInt(100), freshW = theme.scaledInt(118), varyGap = theme.scaledInt(24), varyLabelW = theme.scaledInt(40);
+    let shapeW = theme.scaledInt(100), motionW = theme.scaledInt(160), anyW = theme.scaledInt(84);
+    const row2Need = yoursW + freshW + varyGap + varyLabelW + shapeW + motionW + anyW;
+    if (row2Need > row2.w && row2Need > 0) {
+      const fit = row2.w / row2Need;
+      const sc = (v) => Math.max(1, Math.round(v * fit));
+      yoursW = sc(yoursW); freshW = sc(freshW); varyGap = sc(varyGap); varyLabelW = sc(varyLabelW);
+      shapeW = sc(shapeW); motionW = sc(motionW); anyW = sc(anyW);
     }
+    this.yoursButton.setBounds(row2.removeFromLeft(yoursW));
+    this.freshButton.setBounds(row2.removeFromLeft(freshW));
+    row2.removeFromLeft(varyGap);
+    this.varyLabelArea = row2.removeFromLeft(varyLabelW);
+    this.shapeButton.setBounds(row2.removeFromLeft(shapeW));
+    this.motionButton.setBounds(row2.removeFromLeft(motionW));
+    this.anyButton.setBounds(row2.removeFromLeft(anyW));
+    area.removeFromTop(6);
+    const whereLabelW = theme.scaledInt(164);
+    const row3 = area.removeFromTop(theme.scaledInt(30));
+    this.whereLabelArea = row3.removeFromLeft(whereLabelW);
+    const bf = theme.font(12, true);
+    const whereWs = this.whereButtons.map((b) => 40 + Math.round(bf.getStringWidthFloat(b.getButtonText())) + 12);
+    const whereTotal = whereWs.reduce((a, w) => a + w + 4, 0);
+    const whereFit = whereTotal > row3.w && whereTotal > 0 ? row3.w / whereTotal : 1;
+    this.whereButtons.forEach((b, i) => {
+      b.setBounds(row3.removeFromLeft(Math.max(1, Math.round(whereWs[i] * whereFit))));
+      row3.removeFromLeft(4);
+    });
     this.whereHintArea = row3.withTrimmedLeft(8);
-    const footer = area.removeFromBottom(28);
-    this.blendButton.setBounds(footer.removeFromRight(124));
+    const footer = area.removeFromBottom(theme.scaledInt(28));
+    let blendW = theme.scaledInt(124), morphW = theme.scaledInt(104), sketchW = theme.scaledInt(120);
+    let keepW = theme.scaledInt(70), breedW = theme.scaledInt(124), frameLblW = theme.scaledInt(84);
+    const footerFixed = blendW + morphW + sketchW + keepW + breedW + frameLblW + 6 * 4 + 16 + 100;
+    if (footerFixed > footer.w && footerFixed > 0) {
+      const fit = (footer.w - 100) / Math.max(1, footerFixed - 100);
+      const sc = (v) => Math.max(1, Math.round(v * fit));
+      blendW = sc(blendW); morphW = sc(morphW); sketchW = sc(sketchW);
+      keepW = sc(keepW); breedW = sc(breedW); frameLblW = sc(frameLblW);
+    }
+    this.blendButton.setBounds(footer.removeFromRight(blendW));
     footer.removeFromRight(6);
-    this.morphButton.setBounds(footer.removeFromRight(104));
+    this.morphButton.setBounds(footer.removeFromRight(morphW));
     footer.removeFromRight(6);
-    this.sketchButton.setBounds(footer.removeFromRight(120));
+    this.sketchButton.setBounds(footer.removeFromRight(sketchW));
     footer.removeFromRight(6);
-    this.keepButton.setBounds(footer.removeFromRight(70));
+    this.keepButton.setBounds(footer.removeFromRight(keepW));
     footer.removeFromRight(6);
-    this.breedButton.setBounds(footer.removeFromRight(124));
+    this.breedButton.setBounds(footer.removeFromRight(breedW));
     footer.removeFromRight(16);
-    this.frameLabelArea = footer.removeFromLeft(84);
+    this.frameLabelArea = footer.removeFromLeft(frameLblW);
     this.frameSlider.setBounds(footer);
     area.removeFromBottom(4);
     area.removeFromTop(8);
-    if (this.whereHintArea.w < 260) {
-      this.whereHintArea = area.removeFromTop(18).withTrimmedLeft(164);
+    if (this.whereHintArea.w < theme.scaledInt(260)) {
+      this.whereHintArea = area.removeFromTop(theme.scaledInt(18)).withTrimmedLeft(whereLabelW);
       area.removeFromTop(2);
     }
     this.tiles = [];

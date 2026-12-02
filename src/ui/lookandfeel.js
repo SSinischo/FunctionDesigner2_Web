@@ -308,15 +308,22 @@ export class LookAndFeel extends LookAndFeelV4 {
   }
 
   drawToggleButton(g, button, over, down) {
-    const fontSize = Math.min(15, button.getHeight() * 0.75);
-    const tickWidth = fontSize * 1.1;
+    const s = theme.uiScale();
+    const fontSize = Math.min(15, button.getHeight() * 0.75 / s);
+    const tickWidth = fontSize * s * 1.1;
     this.drawTickBox(g, button, 4, (button.getHeight() - tickWidth) * 0.5, tickWidth, tickWidth, button.getToggleState(), button.isEnabled(), over, down);
     g.setColour(button.findColour(CI.ToggleButton.textColourId).withMultipliedAlpha(button.isEnabled() ? 1 : 0.5));
     g.setFont(font(fontSize * 0.88));
     g.drawFittedText(button.getButtonText(), button.getLocalBounds().withTrimmedLeft(Math.round(tickWidth) + 8).withTrimmedRight(2), Justification.centredLeft, 1, 0.9);
   }
 
-  createSliderTextBox(slider) { const l = super.createSliderTextBox(slider); l.setFont(mono(12)); return l; }
+  createSliderTextBox(slider) {
+    const l = super.createSliderTextBox(slider);
+    l.setFont(mono(12));
+    l.border = { top: 0, left: 1, bottom: 0, right: 1 };
+    l.minimumHorizontalScale = 0.6;
+    return l;
+  }
 
   drawComboBox(g, width, height, isDown, bx, by, bw, bh, box) {
     const t = theme;
@@ -324,10 +331,15 @@ export class LookAndFeel extends LookAndFeelV4 {
     g.setColour(box.findColour(CI.ComboBox.backgroundColourId)); fillBox(g, r, 5);
     g.setColour(box.hasKeyboardFocus(true) ? t.accentBlue : (box.isMouseOver(true) ? t.outline.brighter(style.light ? -0.1 : 0.25) : box.findColour(CI.ComboBox.outlineColourId)));
     strokeBox(g, r, 5, 1);
-    const a = new Rectangle(width - 22, 0, 14, height).withSizeKeepingCentre(8, 5);
+    const a = new Rectangle(width - t.scaled(22), 0, t.scaled(14), height).withSizeKeepingCentre(t.scaled(8), t.scaled(5));
     const chevron = new Path(); chevron.startNewSubPath(a.x, a.y); chevron.lineTo(a.getCentreX(), a.getBottom()); chevron.lineTo(a.getRight(), a.y);
     g.setColour(box.findColour(CI.ComboBox.arrowColourId).withAlpha(box.isEnabled() ? 1 : 0.4));
     g.strokePath(chevron, new PathStrokeType(1.5));
+  }
+  positionComboBoxText(box, label) {
+    const arrowW = theme.scaledInt(24);
+    label.setBounds(1, 1, Math.max(1, box.getWidth() - arrowW), Math.max(1, box.getHeight() - 2));
+    label.setFont(this.getComboBoxFont(box));
   }
 
   fillTextEditorBackground(g, w, h, editor) { g.setColour(editor.findColour(CI.TextEditor.backgroundColourId)); fillBox(g, new Rectangle(w, h), 4); }
@@ -353,7 +365,7 @@ export class LookAndFeel extends LookAndFeelV4 {
     fillBox(g, t, Math.min(t.w, t.h) * 0.5);
   }
 
-  getTextButtonFont(button, buttonHeight) { return font(Math.min(14, buttonHeight * 0.5)); }
+  getTextButtonFont(button, buttonHeight) { return font(Math.min(14, buttonHeight * 0.5 / theme.uiScale())); }
   getLabelFont(l) { return l.getFont(); }
   getPopupMenuFont() { return font(14); }
   getComboBoxFont() { return font(13); }
@@ -362,8 +374,8 @@ export class LookAndFeel extends LookAndFeelV4 {
     return TextLayout.create([{ text: tipText, font: font(13), colour }], maxWidth, Justification.topLeft);
   }
   getTooltipBounds(tipText, screenPos, parentArea) {
-    const tl = this.layoutTooltip(tipText, 360, theme.text);
-    const w = Math.ceil(tl.getWidth()) + 18, h = Math.ceil(tl.getHeight()) + 12;
+    const tl = this.layoutTooltip(tipText, theme.scaled(360), theme.text);
+    const w = Math.ceil(tl.getWidth()) + theme.scaledInt(18), h = Math.ceil(tl.getHeight()) + theme.scaledInt(12);
     return new Rectangle(screenPos.x > parentArea.getCentreX() ? screenPos.x - (w + 12) : screenPos.x + 24,
       screenPos.y > parentArea.getCentreY() ? screenPos.y - (h + 6) : screenPos.y + 6, w, h).constrainedWithin(parentArea);
   }
@@ -371,8 +383,9 @@ export class LookAndFeel extends LookAndFeelV4 {
     const bounds = new Rectangle(width, height);
     g.setColour(this.findColour(CI.TooltipWindow.backgroundColourId)); fillBox(g, bounds, 5);
     g.setColour(this.findColour(CI.TooltipWindow.outlineColourId)); strokeBox(g, bounds.reduced(0.5), 5, 1);
-    const tl = this.layoutTooltip(tipText, width - 18, this.findColour(CI.TooltipWindow.textColourId));
-    tl.draw(g, bounds.reduced(9, 6));
+    const padX = theme.scaled(9), padY = theme.scaled(6);
+    const tl = this.layoutTooltip(tipText, width - padX * 2, this.findColour(CI.TooltipWindow.textColourId));
+    tl.draw(g, bounds.reduced(padX, padY));
   }
 
   drawCallOutBoxBackground(g, box, path) {

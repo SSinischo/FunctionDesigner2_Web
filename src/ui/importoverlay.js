@@ -75,10 +75,12 @@ export class ImportOverlay extends Component {
   resized() {
     this.zones = [];
     if (this.rows.length === 0) return;
-    const titleHeight = 40, rowGap = 6, headerWidth = 200, cellGap = 6;
-    const rowHeight = Math.min(64, Math.max(40, Math.trunc((this.getHeight() - 80 - titleHeight) / this.rows.length) - rowGap));
-    const width = Math.min(820, this.getWidth() - 40);
-    const height = titleHeight + this.rows.length * (rowHeight + rowGap) + 14;
+    const titleHeight = theme.scaledInt(40), rowGap = 6, cellGap = 6;
+    const width = Math.min(theme.scaledInt(820), this.getWidth() - 40);
+    const headerWidth = Math.min(Math.trunc(width * 2 / 5), theme.scaledInt(200));
+    const minRowH = theme.scaledInt(40), maxRowH = theme.scaledInt(64);
+    const rowHeight = Math.min(Math.max(minRowH, maxRowH), Math.max(minRowH, Math.trunc((this.getHeight() - 80 - titleHeight) / this.rows.length) - rowGap));
+    const height = Math.min(this.getHeight() - 20, titleHeight + this.rows.length * (rowHeight + rowGap) + 14);
     this.panelArea = this.getLocalBounds().withSizeKeepingCentre(width, height).toNearestInt();
     const area = this.panelArea.reduced(14, 0);
     area.removeFromTop(titleHeight);
@@ -91,7 +93,7 @@ export class ImportOverlay extends Component {
       for (let i = 0; i < n; ++i) {
         const cell = r.removeFromLeft(cellWidth);
         r.removeFromLeft(cellGap);
-        const strip = cell.removeFromBottom(Math.max(16, Math.trunc(rowHeight / 3)));
+        const strip = cell.removeFromBottom(Math.max(theme.scaledInt(16), Math.trunc(rowHeight / 3)));
         const choice = row.choices[i][1];
         this.zones.push({ bounds: cell, choice, label: row.choices[i][0] });
         const sketch = copyChoice(choice);
@@ -105,7 +107,7 @@ export class ImportOverlay extends Component {
     g.setColour(theme.panel); theme.fillBox(g, this.panelArea.toFloat(), 8);
     g.setColour(theme.accent.withAlpha(0.6)); theme.strokeBox(g, this.panelArea.toFloat().reduced(0.5), 8, 1.5);
     g.setColour(theme.text); g.setFont(theme.font(16, true));
-    g.drawText(this.title, this.panelArea.reduced(16, 0).removeFromTop(40), Justification.centredLeft, true);
+    g.drawText(this.title, this.panelArea.reduced(16, 0).removeFromTop(theme.scaledInt(40)), Justification.centredLeft, true);
     for (const row of this.rows) {
       g.setColour(theme.text); g.setFont(theme.font(14, true));
       const header = row.header.reduced(2, 4);

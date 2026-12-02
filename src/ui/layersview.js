@@ -168,6 +168,9 @@ function makeNewLayerForDrag(item, role, mode) {
 export class LayersView extends Component {
   static kPointReach = 9; static kEraserReach = 6;
   static kRulerHeight = 30; static kBaseHeight = 34; static kLaneHeight = 50; static kTallLaneHeight = 160; static kMaxLaneHeight = 480;
+  static rulerHeight() { return theme.scaledInt(LayersView.kRulerHeight); }
+  static baseHeight() { return theme.scaledInt(LayersView.kBaseHeight); }
+  static defaultLaneHeight() { return Math.max(LayersView.kLaneHeight, theme.scaledInt(LayersView.kLaneHeight)); }
   static clipboard = null;
 
   static parseHarmonicList(text) {
@@ -249,8 +252,14 @@ export class LayersView extends Component {
     this.setSize(width, Math.max(minHeight, this.contentHeight()));
   }
 
+  lookAndFeelChanged() {
+    this.setSize(this.availableWidth, Math.max(this.minimumHeight, this.contentHeight()));
+    this.layoutLanes();
+    this.repaint();
+  }
+
   contentHeight() {
-    let h = 8 + LayersView.kRulerHeight + 6;
+    let h = 8 + LayersView.rulerHeight() + 6;
     for (const l of this.lanes) h += this.laneHeight(l) + 4;
     return h + (this.lanes.some((l) => l.kind === LaneKind.Layer) ? 16 : 150);
   }
@@ -348,15 +357,17 @@ export class LayersView extends Component {
   }
 
   laneHeight(l) {
-    if (l.kind === LaneKind.Base) return LayersView.kBaseHeight;
+    if (l.kind === LaneKind.Base) return LayersView.baseHeight();
+    const defH = LayersView.defaultLaneHeight();
     const h = this.proc.uiLaneHeights.get(l.heightKey());
-    return h !== undefined ? jlimit(LayersView.kLaneHeight, LayersView.kMaxLaneHeight, h) : LayersView.kLaneHeight;
+    return h !== undefined ? jlimit(defH, LayersView.kMaxLaneHeight, h) : defH;
   }
 
   setLaneHeight(key, height) {
     if (key === 0) return;
-    height = jlimit(LayersView.kLaneHeight, LayersView.kMaxLaneHeight, height);
-    if (height === LayersView.kLaneHeight) this.proc.uiLaneHeights.delete(key);
+    const defH = LayersView.defaultLaneHeight();
+    height = jlimit(defH, LayersView.kMaxLaneHeight, height);
+    if (height === defH) this.proc.uiLaneHeights.delete(key);
     else this.proc.uiLaneHeights.set(key, height);
     const wanted = Math.max(this.minimumHeight, this.contentHeight());
     if (this.getHeight() !== wanted) this.setSize(this.availableWidth, wanted);
@@ -367,20 +378,23 @@ export class LayersView extends Component {
   layoutLanes() {
     const hasLayers = this.lanes.some((l) => l.kind === LaneKind.Layer);
     const area = this.getLocalBounds().reduced(6, 4);
-    const headerW = jlimit(kHeaderMin, kHeaderMax, Math.trunc(area.w * 30 / 100));
-    const top = area.removeFromTop(LayersView.kRulerHeight);
+    const headerMin = Math.min(Math.trunc(area.w * 45 / 100), theme.scaledInt(kHeaderMin));
+    const headerMax = Math.max(headerMin, Math.min(Math.trunc(area.w * 48 / 100), theme.scaledInt(kHeaderMax)));
+    const headerW = jlimit(headerMin, headerMax, Math.trunc(area.w * 32 / 100));
+    const top = area.removeFromTop(LayersView.rulerHeight());
     this.rulerHeader = top.removeFromLeft(headerW);
     const buttons = this.rulerHeader.reduced(0, 2);
     const buttonW = Math.trunc((buttons.w - 2 * 6) / 3);
-    this.addButton.setBounds(buttons.removeFromLeft(Math.min(88, buttonW)));
+    this.addButton.setBounds(buttons.removeFromLeft(Math.min(theme.scaledInt(88), buttonW)));
     buttons.removeFromLeft(6);
-    this.snapButton.setBounds(buttons.removeFromLeft(Math.min(88, buttonW)));
+    this.snapButton.setBounds(buttons.removeFromLeft(Math.min(theme.scaledInt(88), buttonW)));
     buttons.removeFromLeft(6);
-    this.smoothButton.setBounds(buttons.removeFromLeft(Math.min(96, buttonW)));
+    this.smoothButton.setBounds(buttons.removeFromLeft(Math.min(theme.scaledInt(96), buttonW)));
     top.removeFromLeft(kGap);
     this.rulerArea = top;
     area.removeFromTop(6);
 
+    const defH = LayersView.defaultLaneHeight();
     for (const l of this.lanes) {
       const h = this.laneHeight(l);
       l.bounds = area.removeFromTop(h);
@@ -388,15 +402,15 @@ export class LayersView extends Component {
       l.header = l.bounds.withWidth(headerW);
       l.area = l.bounds.withTrimmedLeft(headerW + kGap).reduced(0, 3);
       l.resizeHandle = l.kind === LaneKind.Base ? new Rectangle() : l.bounds.withTop(l.bounds.getBottom() - 4).withHeight(8);
-      const row = l.header.withHeight(l.kind === LaneKind.Base ? h : LayersView.kLaneHeight).reduced(8, 4).withTrimmedLeft(4);
+      const row = l.header.withHeight(l.kind === LaneKind.Base ? h : defH).reduced(8, 4).withTrimmedLeft(4);
       const firstRow = l.kind === LaneKind.Base ? row.reduced(0, 2) : row.removeFromTop(Math.trunc(row.h / 2) + 1);
       const secondRow = row;
-      l.modeChip = firstRow.removeFromLeft(l.kind === LaneKind.Layer ? 74 : 52).reduced(0, 1);
+      l.modeChip = firstRow.removeFromLeft(theme.scaledInt(l.kind === LaneKind.Layer ? 74 : 52)).reduced(0, 1);
       firstRow.removeFromLeft(6);
       l.waveLabel = firstRow;
       l.muteButton = new Rectangle(); l.upButton = new Rectangle(); l.downButton = new Rectangle(); l.removeButton = new Rectangle(); l.expandButton = new Rectangle();
       if (l.kind !== LaneKind.Base) {
-        const b = Math.min(18, secondRow.h);
+        const b = Math.min(theme.scaledInt(18), secondRow.h);
         if (l.kind === LaneKind.Layer) {
           l.removeButton = secondRow.removeFromRight(b).withSizeKeepingCentre(b, b);
           secondRow.removeFromRight(4);
@@ -413,8 +427,9 @@ export class LayersView extends Component {
       l.detailArea = l.kind === LaneKind.Base ? new Rectangle() : secondRow;
       l.actionButton = new Rectangle();
       if (l.kind === LaneKind.Base && hasLayers) {
-        const w = Math.min(170, l.area.w);
-        l.actionButton = l.area.withSizeKeepingCentre(w, 24).withX(l.area.getRight() - w);
+        const w = Math.min(theme.scaledInt(170), l.area.w);
+        const ah = Math.min(l.area.h, theme.scaledInt(24));
+        l.actionButton = l.area.withSizeKeepingCentre(w, ah).withX(l.area.getRight() - w);
       }
     }
   }
@@ -529,7 +544,7 @@ export class LayersView extends Component {
       if (underMarker) continue;
       g.setColour(theme.textFaint);
       const label = i === 0 ? 'first frame' : (i === 4 ? 'last frame' : fixed2(f));
-      const w = i === 0 || i === 4 ? 70 : 34;
+      const w = theme.scaledInt(i === 0 || i === 4 ? 70 : 34);
       const just = i === 0 ? Justification.centredLeft : (i === 4 ? Justification.centredRight : Justification.centred);
       const left = i === 0 ? x + 3 : (i === 4 ? x - w - 3 : x - w / 2);
       g.drawText(label, new Rectangle(left, r.y + 2, w, r.h - 9), just, false);
@@ -542,8 +557,9 @@ export class LayersView extends Component {
     g.fillPath(marker);
     g.drawVerticalLine(Math.trunc(x), r.y + 6, r.getBottom());
     g.setFont(theme.font(11, true));
-    const lx = jlimit(r.x + 2, r.getRight() - 72, x + 6);
-    g.drawText('frame ' + fixed2(f), new Rectangle(lx, r.y + 1, 70, 12), Justification.centredLeft, false);
+    const lw = theme.scaled(70);
+    const lx = jlimit(r.x + 2, r.getRight() - lw - 2, x + 6);
+    g.drawText('frame ' + fixed2(f), new Rectangle(lx, r.y + 1, lw, theme.scaled(12)), Justification.centredLeft, false);
   }
 
   paintBase(g, l) {

@@ -502,6 +502,11 @@ export class Slider extends Component {
     if (this.textBoxPos === Slider.NoTextBox) return;
     this.pendingTextBox = true;
   }
+  lookAndFeelChanged() {
+    this.updateTextBox();
+    this.resized();
+    this.repaint();
+  }
   ensureTextBox() {
     if (!this.pendingTextBox || !this.getLookAndFeel()) return;
     this.pendingTextBox = false;
@@ -665,6 +670,7 @@ export class ComboBox extends Component {
     this.label.setText(t || this.textWhenNothingSelected);
     this.label.setColour(ColourIds.Label.textColourId, this.findColour(ColourIds.ComboBox.textColourId).withMultipliedAlpha(t ? 1 : 0.6));
   }
+  lookAndFeelChanged() { this.resized(); this.repaint(); }
   resized() {
     const lf = this.getLookAndFeel();
     if (lf) lf.positionComboBoxText(this, this.label);

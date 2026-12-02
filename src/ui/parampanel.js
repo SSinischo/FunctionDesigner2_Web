@@ -34,22 +34,22 @@ export class TextPrompt extends Component {
     this.ok = new TextButton('OK');
     this.ok.onClick = () => this.confirm();
     this.addAndMakeVisible(this.ok);
-    this.setSize(260, 40 + labels.length * 52 + 34);
+    this.setSize(theme.scaledInt(260), theme.scaledInt(40) + labels.length * theme.scaledInt(52) + theme.scaledInt(34));
   }
   paint(g) {
     g.setColour(theme.text);
     g.setFont(theme.font(14, true));
-    g.drawText(this.title, this.getLocalBounds().reduced(8).removeFromTop(22), Justification.centredLeft);
+    g.drawText(this.title, this.getLocalBounds().reduced(8).removeFromTop(theme.scaledInt(22)), Justification.centredLeft);
   }
   resized() {
     const area = this.getLocalBounds().reduced(8);
-    area.removeFromTop(28);
+    area.removeFromTop(theme.scaledInt(28));
     this.editors.forEach((e, i) => {
-      this.labelComponents[i].setBounds(area.removeFromTop(20));
-      e.setBounds(area.removeFromTop(26));
+      this.labelComponents[i].setBounds(area.removeFromTop(theme.scaledInt(20)));
+      e.setBounds(area.removeFromTop(theme.scaledInt(26)));
       area.removeFromTop(6);
     });
-    this.ok.setBounds(area.removeFromBottom(26).removeFromRight(80));
+    this.ok.setBounds(area.removeFromBottom(theme.scaledInt(26)).removeFromRight(theme.scaledInt(80)));
   }
   static show(anchor, target, title, labels, initial, cb) {
     const content = new TextPrompt(title, labels, initial, cb);
@@ -98,19 +98,20 @@ class ParamKnob extends Component {
     const s = this.proc.document().state.slots[this.slot];
     const area = this.getLocalBounds();
     if (this.dropHighlight) { g.setColour(theme.accent.withAlpha(0.2)); theme.fillBox(g, area.toFloat(), 5); }
+    const nameH = theme.scaledInt(16), valH = theme.scaledInt(14);
     const used = this.proc.document().paramUsedInTree(s.name);
     g.setColour(used ? theme.text : theme.textFaint);
     g.setFont(theme.mono(12.5));
-    g.drawText(this.name, area.removeFromTop(16), Justification.centred, true);
+    g.drawText(this.name, area.removeFromTop(nameH), Justification.centred, true);
     const value = this.proc.parameterValue(this.slot);
     g.setColour(theme.textDim);
     g.setFont(theme.mono(11));
-    g.drawText(formatNumber(Math.round(value * 1000) / 1000), this.getLocalBounds().removeFromBottom(14), Justification.centred, true);
-    if (s.wheelDepth !== 0) { g.setColour(theme.accentBlue); g.fillEllipse(this.getWidth() - 9, 18, 5, 5); }
+    g.drawText(formatNumber(Math.round(value * 1000) / 1000), this.getLocalBounds().removeFromBottom(valH), Justification.centred, true);
+    if (s.wheelDepth !== 0) { g.setColour(theme.accentBlue); g.fillEllipse(this.getWidth() - 9, nameH + 2, 5, 5); }
   }
-  resized() { this.slider.setBounds(this.getLocalBounds().withTrimmedTop(16).withTrimmedBottom(14).reduced(4, 0)); }
+  resized() { this.slider.setBounds(this.getLocalBounds().withTrimmedTop(theme.scaledInt(16)).withTrimmedBottom(theme.scaledInt(14)).reduced(4, 0)); }
   mouseDown(e) { if (e.mods.isPopupMenu()) this.showMenu(); }
-  mouseDoubleClick(e) { if (e.eventComponent === this && e.y < 16) this.rename(); }
+  mouseDoubleClick(e) { if (e.eventComponent === this && e.y < theme.scaledInt(16)) this.rename(); }
   isInterestedInDragSource(d) { return String(d.description).startsWith('mod|'); }
   itemDragEnter() { this.dropHighlight = true; this.repaint(); }
   itemDragExit() { this.dropHighlight = false; this.repaint(); }
@@ -184,20 +185,26 @@ export class ParamPanel extends Component {
     theme.drawPanel(g, this.getLocalBounds());
     g.setColour(theme.outline);
     g.drawVerticalLine(0, 0, this.getHeight());
-    theme.drawSectionTitle(g, this.getLocalBounds().reduced(10, 6).removeFromTop(24), 'Parameters');
+    const headerH = theme.scaledInt(24);
+    theme.drawSectionTitle(g, this.getLocalBounds().reduced(10, 6).removeFromTop(headerH), 'Parameters');
     if (this.knobs.length === 0) {
       g.setColour(theme.textFaint);
       g.setFont(theme.font(13));
-      g.drawFittedText('No parameters', this.getLocalBounds().reduced(14).withTrimmedTop(30), Justification.topLeft, 1);
+      g.drawFittedText('No parameters', this.getLocalBounds().reduced(14).withTrimmedTop(headerH + 6), Justification.topLeft, 1);
     }
   }
   resized() {
     const area = this.getLocalBounds().reduced(8, 6);
-    const header = area.removeFromTop(24);
-    this.addButton.setBounds(header.removeFromRight(60).reduced(0, 1));
+    const header = area.removeFromTop(theme.scaledInt(24));
+    this.addButton.setBounds(header.removeFromRight(theme.scaledInt(60)).reduced(0, 1));
     area.removeFromTop(6);
-    const knobW = 72, knobH = 84;
+    // Rotary knob height stays fixed at 50 px; only label/value rows grow with UI scale.
+    const knobW = Math.max(72, theme.scaledInt(60));
+    const knobH = theme.scaledInt(16) + 50 + theme.scaledInt(14) + 4;
     const perRow = Math.max(1, Math.trunc(area.w / knobW));
-    this.knobs.forEach((k, i) => k.setBounds(area.x + (i % perRow) * knobW, area.y + Math.trunc(i / perRow) * knobH, knobW - 4, knobH - 4));
+    this.knobs.forEach((k, i) => {
+      k.setBounds(area.x + (i % perRow) * knobW, area.y + Math.trunc(i / perRow) * knobH, knobW - 4, knobH - 4);
+      k.resized();
+    });
   }
 }

@@ -10,6 +10,8 @@ import { FD2Processor } from '../plugin/processor.js';
 export class FoldTab extends Component {
   static kStripWidth = 16;
   static kFoldedHeight = 22;
+  static stripWidth() { return Math.min(24, Math.max(14, theme.scaledInt(FoldTab.kStripWidth))); }
+  static foldedHeight() { return theme.scaledInt(FoldTab.kFoldedHeight); }
   constructor(title, summary) {
     super('foldTab');
     this.title = title; this.summary = summary; this.folded = false; this.onToggle = null;
@@ -25,9 +27,9 @@ export class FoldTab extends Component {
     if (this.folded) {
       g.drawHorizontalLine(0, 0, this.getWidth());
       const row = this.getLocalBounds().reduced(10, 0);
-      theme.drawDisclosure(g, row.removeFromLeft(12).toFloat(), false, hot ? theme.text : theme.textDim);
-      row.removeFromLeft(3);
-      const titleWidth = Math.min(row.w, theme.sectionTitleWidth(this.title, false) + 12);
+      theme.drawDisclosure(g, row.removeFromLeft(theme.scaledInt(12)).toFloat(), false, hot ? theme.text : theme.textDim);
+      row.removeFromLeft(theme.scaledInt(3));
+      const titleWidth = Math.min(row.w, theme.sectionTitleWidth(this.title, false) + theme.scaledInt(12));
       theme.drawSectionTitle(g, row.removeFromLeft(titleWidth), this.title, null, false);
       g.setColour(theme.textFaint);
       g.setFont(theme.font(10.5));
@@ -35,7 +37,7 @@ export class FoldTab extends Component {
     } else {
       g.drawVerticalLine(this.getWidth() - 1, 0, this.getHeight());
       g.drawHorizontalLine(0, 0, this.getWidth());
-      theme.drawDisclosure(g, this.getLocalBounds().removeFromTop(22).toFloat(), true, hot ? theme.text : theme.textFaint);
+      theme.drawDisclosure(g, this.getLocalBounds().removeFromTop(FoldTab.foldedHeight()).toFloat(), true, hot ? theme.text : theme.textFaint);
     }
   }
   mouseEnter() { this.repaint(); }
@@ -153,27 +155,52 @@ export class TopBar extends Component {
       g.drawText(readout, this.readoutArea, Justification.centredLeft, true);
     }
   }
-  logoArea() { const h = 26; return new Rectangle(12, Math.trunc((this.getHeight() - h) / 2), Math.ceil(theme.logoWidth(h)) + 4, h); }
+  logoArea() {
+    const h = Math.min(this.getHeight() - 8, theme.scaledInt(26));
+    return new Rectangle(12, Math.trunc((this.getHeight() - h) / 2), Math.ceil(theme.logoWidth(h)) + 4, h);
+  }
   resized() {
     const area = this.getLocalBounds().reduced(8, 6);
-    const compact = this.getWidth() < 1300;
+    const compact = this.getWidth() < theme.scaledInt(1300);
     area.removeFromLeft(this.logoArea().getRight() + 6 - area.x);
-    this.helpButton.setBounds(area.removeFromRight(30));
-    area.removeFromRight(6);
-    this.mutateButton.setBounds(area.removeFromRight(compact ? 76 : 90));
-    area.removeFromRight(6);
-    this.droneButton.setBounds(area.removeFromRight(84));
-    area.removeFromRight(6);
-    this.hearButton.setBounds(area.removeFromRight(compact ? 84 : 116));
     this.hearButton.setButtonText(compact ? 'Hear sel.' : 'Hear selection');
-    area.removeFromRight(10);
-    this.menuButton.setBounds(area.removeFromLeft(64));
-    area.removeFromLeft(compact ? 10 : 18);
-    this.waveformButton.setBounds(area.removeFromLeft(84));
-    this.spectralButton.setBounds(area.removeFromLeft(84));
-    area.removeFromLeft(compact ? 10 : 18);
-    this.safeButton.setBounds(area.removeFromLeft(96));
-    area.removeFromLeft(6);
+
+    let helpW = theme.scaledInt(30);
+    let mutateW = theme.scaledInt(compact ? 76 : 90);
+    let droneW = theme.scaledInt(84);
+    let hearW = theme.scaledInt(compact ? 84 : 116);
+    let menuW = theme.scaledInt(64);
+    let modeW = theme.scaledInt(84);
+    let safeW = theme.scaledInt(96);
+    let gap = theme.scaledInt(6);
+    let bigGap = theme.scaledInt(compact ? 10 : 18);
+    let rightGap = theme.scaledInt(10);
+
+    const needed = menuW + bigGap + modeW * 2 + bigGap + safeW + gap
+      + rightGap + hearW + gap + droneW + gap + mutateW + gap + helpW;
+    if (needed > area.w && needed > 0) {
+      const fit = area.w / needed;
+      const sc = (v) => Math.max(1, Math.round(v * fit));
+      helpW = sc(helpW); mutateW = sc(mutateW); droneW = sc(droneW); hearW = sc(hearW);
+      menuW = sc(menuW); modeW = sc(modeW); safeW = sc(safeW);
+      gap = Math.max(2, sc(gap)); bigGap = Math.max(4, sc(bigGap)); rightGap = Math.max(4, sc(rightGap));
+    }
+
+    this.helpButton.setBounds(area.removeFromRight(helpW));
+    area.removeFromRight(gap);
+    this.mutateButton.setBounds(area.removeFromRight(mutateW));
+    area.removeFromRight(gap);
+    this.droneButton.setBounds(area.removeFromRight(droneW));
+    area.removeFromRight(gap);
+    this.hearButton.setBounds(area.removeFromRight(hearW));
+    area.removeFromRight(rightGap);
+    this.menuButton.setBounds(area.removeFromLeft(menuW));
+    area.removeFromLeft(bigGap);
+    this.waveformButton.setBounds(area.removeFromLeft(modeW));
+    this.spectralButton.setBounds(area.removeFromLeft(modeW));
+    area.removeFromLeft(bigGap);
+    this.safeButton.setBounds(area.removeFromLeft(safeW));
+    area.removeFromLeft(gap);
     this.readoutArea = area;
   }
 }

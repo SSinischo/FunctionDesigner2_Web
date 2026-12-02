@@ -222,9 +222,23 @@ export function forNode(n) {
   return text;
 }
 
+export const kMinUiScale = 0.75;
+export const kMaxUiScale = 2.0;
+export const kDefaultUiScale = 1.25;
+
+let currentUiScale = kDefaultUiScale;
+export const uiScale = () => currentUiScale;
+export function setUiScale(s) {
+  const n = Number(s);
+  currentUiScale = Number.isFinite(n) ? Math.min(kMaxUiScale, Math.max(kMinUiScale, n)) : kDefaultUiScale;
+}
+export const scaled = (px) => px * currentUiScale;
+export const scaledInt = (px) => Math.round(px * currentUiScale);
+
+function fontUnscaled(height, bold = false) { return new Font(bold ? style.sansBold : style.sans, height * 0.75 * style.sansScale, false); }
 // Sized by the em square: font (h) has an em of h * 0.75 * sansScale, mono (h) of h * 0.9 * monoScale.
-export function font(height, bold = false) { return new Font(bold ? style.sansBold : style.sans, height * 0.75 * style.sansScale, false); }
-export function mono(height) { return new Font(style.mono, height * 0.9 * style.monoScale, false); }
+export function font(height, bold = false) { return fontUnscaled(height * currentUiScale, bold); }
+export function mono(height) { return new Font(style.mono, height * currentUiScale * 0.9 * style.monoScale, false); }
 export function monoCharWidth(f) { return f.getStringWidthFloat('MMMMMMMMMMMMMMMMMMMM') / 20; }
 
 // ---- Shapes ---------------------------------------------------------------------------------
@@ -294,19 +308,20 @@ export function drawWave(g, area, data, count, scale, colour, thickness, offset 
 function titleFont() { return font(11, true).withExtraKerningFactor(style.titleTracking); }
 
 function drawTitleMark(g, c, colour) {
+  const s = currentUiScale;
   g.setColour(colour);
   switch (style.corner) {
-    case Corner.Chamfer: { const p = new Path(); p.addTriangle(c.x - 2, c.y - 3.5, c.x - 2, c.y + 3.5, c.x + 2.5, c.y); g.fillPath(p); break; }
-    case Corner.Sharp: g.fillRect(new Rectangle(5, 5).withCentre(c)); break;
-    case Corner.Round: g.fillEllipse(new Rectangle(5, 5).withCentre(c)); break;
+    case Corner.Chamfer: { const p = new Path(); p.addTriangle(c.x - 2 * s, c.y - 3.5 * s, c.x - 2 * s, c.y + 3.5 * s, c.x + 2.5 * s, c.y); g.fillPath(p); break; }
+    case Corner.Sharp: g.fillRect(new Rectangle(5 * s, 5 * s).withCentre(c)); break;
+    case Corner.Round: g.fillEllipse(new Rectangle(5 * s, 5 * s).withCentre(c)); break;
   }
 }
 
 export function drawSectionTitle(g, area, title, colour = null, mark = true) {
   area = area.clone();
   if (style.titleMark && mark) {
-    drawTitleMark(g, new Point(area.x + 2.5, area.getCentreY()), accent);
-    area.removeFromLeft(10);
+    drawTitleMark(g, new Point(area.x + 2.5 * currentUiScale, area.getCentreY()), accent);
+    area.removeFromLeft(scaledInt(10));
   }
   g.setColour(!colour || colour.isTransparent() ? textDim : colour);
   g.setFont(titleFont());
@@ -314,7 +329,7 @@ export function drawSectionTitle(g, area, title, colour = null, mark = true) {
 }
 
 export function sectionTitleWidth(title, mark = true) {
-  return titleFont().getStringWidth(title.toUpperCase()) + (style.titleMark && mark ? 10 : 0);
+  return titleFont().getStringWidth(title.toUpperCase()) + (style.titleMark && mark ? scaledInt(10) : 0);
 }
 
 export function drawDisclosure(g, box, open, colour) {
@@ -730,9 +745,9 @@ export function drawLogoMark(g, area, c1, c2) {
 
 function measureWordmark(height) {
   const w = {
-    bold: font(height * 0.62, true).withExtraKerningFactor(0.02),
-    light: font(height * 0.62, false).withExtraKerningFactor(0.02),
-    sup: font(height * 0.4, true),
+    bold: fontUnscaled(height * 0.62, true).withExtraKerningFactor(0.02),
+    light: fontUnscaled(height * 0.62, false).withExtraKerningFactor(0.02),
+    sup: fontUnscaled(height * 0.4, true),
   };
   w.wFunction = w.bold.getStringWidthFloat('Function');
   w.wDesigner = w.light.getStringWidthFloat('Designer');

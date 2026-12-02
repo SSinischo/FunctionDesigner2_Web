@@ -53,6 +53,8 @@ function dashedBox(g, rect, radius, dashes, thickness = 1) {
 }
 
 const kRowHeight = 30;
+const rowHeight = () => theme.scaledInt(kRowHeight);
+const indentStep = () => Math.min(28, theme.scaledInt(20));
 const kNewSketchId = -2;
 const kPixelsPerStep = 6;
 
@@ -76,6 +78,7 @@ export class TreeEditor extends Component {
     this.rebuild();
   }
 
+  lookAndFeelChanged() { this.rebuild(); }
   setShowThumbnails(on) { this.showThumbnails = on; this.repaint(); }
   getShowThumbnails() { return this.showThumbnails; }
   setAvailableSize(width, minHeight) { this.availableWidth = Math.max(200, width); this.minimumHeight = minHeight; this.rebuild(); }
@@ -101,18 +104,19 @@ export class TreeEditor extends Component {
     });
     this.rows.push(this.newRow({ type: 'newSketch', id: kNewSketchId, title: '+  New sketch' }));
     const tf = titleFont(), sf = subtitleFont(), lf = labelFont(), cf = chipFont();
+    const rh = rowHeight(), ind = indentStep(), toggleSz = theme.scaledInt(14), chipPad = theme.scaledInt(16);
     let y = 6;
     for (const r of this.rows) {
       if (r.type !== 'node') {
         if (r.type === 'header' && r !== this.rows[0]) y += 10;
-        r.bounds = new Rectangle(6, y, this.availableWidth - 12, kRowHeight - 4);
-        y += kRowHeight;
+        r.bounds = new Rectangle(6, y, this.availableWidth - 12, rh - 4);
+        y += rh;
         continue;
       }
-      r.bounds = new Rectangle(6, y, this.availableWidth - 12, kRowHeight - 4);
-      let x = r.bounds.x + 8 + r.depth * 20;
-      r.toggleBounds = r.expandable ? new Rectangle(x, r.bounds.getCentreY() - 7, 14, 14) : new Rectangle();
-      x += 18;
+      r.bounds = new Rectangle(6, y, this.availableWidth - 12, rh - 4);
+      let x = r.bounds.x + 8 + r.depth * ind;
+      r.toggleBounds = r.expandable ? new Rectangle(x, r.bounds.getCentreY() - Math.trunc(toggleSz / 2), toggleSz, toggleSz) : new Rectangle();
+      x += toggleSz + 4;
       if (r.slotLabel) x += textWidth(lf, r.slotLabel + ':') + 6;
       let titleW = textWidth(tf, r.title);
       if (r.subtitle) titleW += 6 + textWidth(sf, r.subtitle);
@@ -120,11 +124,11 @@ export class TreeEditor extends Component {
       x = r.titleBounds.getRight() + 12;
       for (const c of r.chips) {
         if (c.slotLabel) x += textWidth(lf, c.slotLabel + ':') + 4;
-        const w = textWidth(cf, c.text) + 16;
+        const w = textWidth(cf, c.text) + chipPad;
         c.bounds = new Rectangle(x, r.bounds.y + 3, w, r.bounds.h - 6);
         x = c.bounds.getRight() + 10;
       }
-      y += kRowHeight;
+      y += rh;
     }
     this.setSize(this.availableWidth, Math.max(y + 40, this.minimumHeight));
     this.repaint();
@@ -258,14 +262,15 @@ export class TreeEditor extends Component {
         g.drawText(r.title, r.bounds, Justification.centred, true);
         continue;
       }
+      const ind = indentStep();
       g.setColour(theme.outline.withAlpha(0.6));
       for (let d = 0; d < r.depth; ++d) {
-        const x = r.bounds.x + 8 + d * 20 + 7;
+        const x = r.bounds.x + 8 + d * ind + 7;
         g.drawVerticalLine(x, r.bounds.y - 4, r.bounds.getBottom() + 4);
       }
       const isSelected = r.id === selected, isHover = r.id === this.hoverId, isDrop = r.id === this.dropTargetId;
       const alpha = r.bypassed ? 0.45 : 1;
-      const rowRect = r.bounds.toFloat().withLeft(r.bounds.x + 4 + r.depth * 20);
+      const rowRect = r.bounds.toFloat().withLeft(r.bounds.x + 4 + r.depth * ind);
       g.setColour(isSelected ? theme.panelRaised.brighter(0.12) : (isHover ? theme.panelRaised.brighter(0.05) : theme.panelRaised));
       theme.fillBox(g, rowRect, 5);
       g.setColour(r.colour.withAlpha(0.9 * alpha));
@@ -344,15 +349,17 @@ export class TreeEditor extends Component {
     }
     if (this.dropTargetId !== 0 && this.dropHint) {
       g.setFont(theme.font(12, true));
-      const w = textWidth(theme.font(12, true), this.dropHint) + 16;
-      const bubble = new Rectangle(this.dropPos.x + 14, this.dropPos.y - 26, w, 20).constrainedWithin(this.getLocalBounds());
+      const w = textWidth(theme.font(12, true), this.dropHint) + theme.scaledInt(16);
+      const h = theme.scaledInt(20);
+      const bubble = new Rectangle(this.dropPos.x + 14, this.dropPos.y - h - 6, w, h).constrainedWithin(this.getLocalBounds());
       g.setColour(theme.accent); theme.fillBox(g, bubble.toFloat(), 4);
       g.setColour(theme.background);
       g.drawText(this.dropHint, bubble, Justification.centred, false);
     }
     if (this.rows.length === 2 && this.rows[0].empty) {
       g.setColour(theme.textFaint); g.setFont(theme.font(14));
-      g.drawText('Empty', this.getLocalBounds().withTrimmedTop(50).withHeight(30), Justification.centred);
+      const topY = this.rows[this.rows.length - 1].bounds.getBottom() + 10;
+      g.drawText('Empty', this.getLocalBounds().withTrimmedTop(topY).withHeight(theme.scaledInt(30)), Justification.centred);
     }
   }
 
@@ -740,11 +747,13 @@ export class TreeEditor extends Component {
 
 class Suggestions extends Component {
   constructor() { super('suggestions'); this.entries = []; this.selected = 0; this.onChoose = null; this.alwaysOnTop = true; }
+  static rowHeight() { return theme.scaledInt(22); }
   paint(g) {
     g.setColour(theme.panelRaised); theme.fillBox(g, this.getLocalBounds().toFloat(), 5);
     g.setColour(theme.outline); theme.strokeBox(g, this.getLocalBounds().toFloat().reduced(0.5), 5, 1);
+    const rh = Suggestions.rowHeight();
     this.entries.forEach((e, i) => {
-      const row = new Rectangle(4, 4 + i * 22, this.getWidth() - 8, 22);
+      const row = new Rectangle(4, 4 + i * rh, this.getWidth() - 8, rh);
       if (i === this.selected) { g.setColour(theme.selection.withAlpha(0.35)); theme.fillBox(g, row.toFloat(), 3); }
       g.setColour(e.colour); g.setFont(theme.mono(13));
       g.drawText(e.label, row.withTrimmedLeft(6), Justification.centredLeft);
@@ -752,8 +761,8 @@ class Suggestions extends Component {
       g.drawText(e.group, row.withTrimmedRight(6), Justification.centredRight);
     });
   }
-  mouseDown(e) { const i = Math.trunc((e.y - 4) / 22); if (i >= 0 && i < this.entries.length) this.onChoose?.(i); }
-  preferredHeight() { return 8 + this.entries.length * 22; }
+  mouseDown(e) { const i = Math.trunc((e.y - 4) / Suggestions.rowHeight()); if (i >= 0 && i < this.entries.length) this.onChoose?.(i); }
+  preferredHeight() { return 8 + this.entries.length * Suggestions.rowHeight(); }
 }
 
 export class TreePanel extends Component {
@@ -846,18 +855,32 @@ export class TreePanel extends Component {
     this.repaint();
   }
 
+  lookAndFeelChanged() {
+    this.quickInsert.setFont(theme.mono(13));
+    this.resized();
+    this.repaint();
+  }
+
   paint(g) { theme.drawPanel(g, this.getLocalBounds()); }
 
   resized() {
     const area = this.getLocalBounds().reduced(8, 6);
-    const header = area.removeFromTop(26);
-    const tabs = header.removeFromLeft(132);
-    this.treeTab.setBounds(tabs.removeFromLeft(56));
+    const header = area.removeFromTop(theme.scaledInt(26));
+    let treeTabW = theme.scaledInt(56), layersTabW = theme.scaledInt(76);
+    let mutateW = theme.scaledInt(124), thumbsW = theme.scaledInt(64);
+    const fixedNeed = treeTabW + layersTabW + 8 + mutateW + 6 + (this.tab === 0 ? thumbsW + 8 : 0) + theme.scaledInt(90);
+    if (fixedNeed > header.w && fixedNeed > 0) {
+      const fit = header.w / fixedNeed;
+      const sc = (v) => Math.max(1, Math.round(v * fit));
+      treeTabW = sc(treeTabW); layersTabW = sc(layersTabW); mutateW = sc(mutateW); thumbsW = sc(thumbsW);
+    }
+    const tabs = header.removeFromLeft(treeTabW + layersTabW);
+    this.treeTab.setBounds(tabs.removeFromLeft(treeTabW));
     this.layersTab.setBounds(tabs);
     header.removeFromLeft(8);
-    this.mutateButton.setBounds(header.removeFromRight(124));
+    this.mutateButton.setBounds(header.removeFromRight(mutateW));
     header.removeFromRight(6);
-    if (this.tab === 0) { this.thumbsButton.setBounds(header.removeFromRight(64)); header.removeFromRight(8); }
+    if (this.tab === 0) { this.thumbsButton.setBounds(header.removeFromRight(thumbsW)); header.removeFromRight(8); }
     this.quickInsert.setBounds(header);
     area.removeFromTop(6);
     this.viewport.setBounds(area);

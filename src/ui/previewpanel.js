@@ -169,17 +169,17 @@ export class PreviewPanel extends Component {
 
   resized() {
     const area = this.getLocalBounds().reduced(10, 8);
-    const footer = area.removeFromBottom(26);
-    this.footerLabelArea = footer.removeFromLeft(84);
+    const footer = area.removeFromBottom(theme.scaledInt(26));
+    this.footerLabelArea = footer.removeFromLeft(theme.scaledInt(84));
     this.frameSlider.setBounds(footer);
     area.removeFromBottom(4);
     this.viewArea = area;
-    const overlay = this.viewArea.reduced(8, 6).removeFromTop(22);
-    this.tab3D.setBounds(overlay.removeFromRight(40));
-    this.waveTab.setBounds(overlay.removeFromRight(52));
+    const overlay = this.viewArea.reduced(8, 6).removeFromTop(theme.scaledInt(22));
+    this.tab3D.setBounds(overlay.removeFromRight(theme.scaledInt(40)));
+    this.waveTab.setBounds(overlay.removeFromRight(theme.scaledInt(52)));
     overlay.removeFromRight(6);
-    if (this.show3D) { this.axisBox.setBounds(overlay.removeFromRight(118)); overlay.removeFromRight(6); }
-    this.framesBox.setBounds(overlay.removeFromRight(104));
+    if (this.show3D) { this.axisBox.setBounds(overlay.removeFromRight(theme.scaledInt(118))); overlay.removeFromRight(6); }
+    this.framesBox.setBounds(overlay.removeFromRight(theme.scaledInt(104)));
     this.hearingArea = overlay;
   }
 
@@ -199,7 +199,7 @@ export class PreviewPanel extends Component {
     const hArea = this.hearingArea.clone();
     g.setFont(theme.mono(11));
     g.setColour(theme.textFaint);
-    g.drawText('hearing', hArea.removeFromLeft(56), Justification.centredLeft);
+    g.drawText('hearing', hArea.removeFromLeft(theme.scaledInt(56)), Justification.centredLeft);
     g.setColour(hearingOther ? theme.warning : theme.accent.withAlpha(0.85));
     g.drawText(hearing, hArea, Justification.centredLeft, true);
   }
@@ -220,10 +220,11 @@ export class PreviewPanel extends Component {
     g.setColour(theme.textFaint.withAlpha(0.7));
     for (const x of [x0, x1]) g.drawDashedLine({ start: new Point(x, a.y), end: new Point(x, a.getBottom()) }, [4, 4], 1);
     const cycleLabelY = this.hearingArea.getBottom() + 2;
+    const cycleLabelH = theme.scaled(12);
     g.setFont(theme.font(10));
     g.setColour(theme.textFaint);
-    g.drawText('previous', new Rectangle(a.x + 4, cycleLabelY, x0 - a.x - 8, 12), Justification.centredLeft, true);
-    g.drawText('next cycle', new Rectangle(x1 + 4, cycleLabelY, a.getRight() - x1 - 8, 12), Justification.centredRight, true);
+    g.drawText('previous', new Rectangle(a.x + 4, cycleLabelY, x0 - a.x - 8, cycleLabelH), Justification.centredLeft, true);
+    g.drawText('next cycle', new Rectangle(x1 + 4, cycleLabelY, a.getRight() - x1 - 8, cycleLabelH), Justification.centredRight, true);
 
     const frames = r.numFrames;
     const frame = r.frameIndex(this.displayFrame());
@@ -293,8 +294,8 @@ export class PreviewPanel extends Component {
     const points = 128, halfWidth = 1.2, baseline = -0.55, height = 0.5;
     const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw), cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
     const showHint = area.h >= 200;
-    const hintHeight = showHint ? 16 : 0;
-    const a = area.toFloat().reduced(12, 0).withTrimmedTop(28).withTrimmedBottom(hintHeight + 20);
+    const hintHeight = showHint ? theme.scaled(16) : 0;
+    const a = area.toFloat().reduced(12, 0).withTrimmedTop(theme.scaled(28)).withTrimmedBottom(hintHeight + theme.scaled(20));
     let extentX = 1.0e-3, top = -10, bottom = 10;
     for (const x of [-halfWidth, halfWidth])
       for (const y of [baseline, height])
@@ -352,7 +353,7 @@ export class PreviewPanel extends Component {
       const length = Math.hypot(ox, oy);
       if (length > 0.5) { ox /= length; oy /= length; } else { ox = 0; oy = 1; }
       const f = g.getCurrentFont();
-      const w = Math.ceil(f.getStringWidthFloat(text)) + 4, h = 14;
+      const w = Math.ceil(f.getStringWidthFloat(text)) + 4, h = theme.scaled(14);
       const pos = new Point(anchor.x + ox * (w * 0.5 + 5), anchor.y + oy * (h * 0.5 + 5));
       g.setColour(colour);
       g.drawText(text, new Rectangle(w, h).withCentre(pos).constrainedWithin(labelArea), Justification.centred, false);

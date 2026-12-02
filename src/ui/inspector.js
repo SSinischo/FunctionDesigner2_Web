@@ -194,18 +194,20 @@ export class Inspector extends Component {
     });
   }
 
+  lookAndFeelChanged() { this.documentChanged(); }
+
   paint(g) {
     theme.drawPanel(g, this.getLocalBounds());
     g.setColour(theme.outline);
     g.drawVerticalLine(0, 0, this.getHeight());
     g.drawHorizontalLine(this.getHeight() - 1, 0, this.getWidth());
-    theme.drawSectionTitle(g, this.getLocalBounds().reduced(10, 6).removeFromTop(22), 'Selected');
+    theme.drawSectionTitle(g, this.getLocalBounds().reduced(10, 6).removeFromTop(theme.scaledInt(22)), 'Selected');
     g.saveState();
     g.reduceClipRegion(this.textArea);
     this.layout.draw(g, this.textArea.toFloat().withY(this.textArea.y - this.scrollY).withHeight(this.layout.getHeight()));
     g.restoreState();
     if (this.layout.getHeight() - this.scrollY > this.textArea.h + 2) {
-      const fade = this.textArea.withTop(this.textArea.getBottom() - 18).toFloat();
+      const fade = this.textArea.withTop(this.textArea.getBottom() - theme.scaledInt(18)).toFloat();
       g.setGradientFill(new ColourGradient(theme.panel.withAlpha(0), fade.x, fade.y, theme.panel, fade.x, fade.getBottom(), false));
       g.fillRect(fade);
       g.setColour(theme.textFaint);
@@ -216,15 +218,35 @@ export class Inspector extends Component {
 
   resized() {
     const area = this.getLocalBounds().reduced(12, 6);
-    area.removeFromTop(24);
-    const buttons = area.removeFromBottom(26);
+    area.removeFromTop(theme.scaledInt(24));
+    const btnH = theme.scaledInt(26), gap = 4;
+    const visible = [];
     for (const b of this.buttons) {
       if (!b.isVisible()) continue;
-      const w = Math.min(buttons.w, b.getBestWidthForHeight(26) + 4);
-      b.setBounds(buttons.removeFromLeft(w));
-      buttons.removeFromLeft(4);
+      visible.push([b, Math.min(area.w, b.getBestWidthForHeight(btnH) + 4)]);
     }
-    area.removeFromBottom(6);
+    const btnRows = [];
+    for (const entry of visible) {
+      if (!btnRows.length) btnRows.push([entry]);
+      else {
+        const used = btnRows[btnRows.length - 1].reduce((a, e) => a + e[1] + gap, 0);
+        if (used + entry[1] <= area.w) btnRows[btnRows.length - 1].push(entry);
+        else btnRows.push([entry]);
+      }
+    }
+    const totalBtnH = btnRows.length ? btnRows.length * btnH + (btnRows.length - 1) * gap : 0;
+    if (totalBtnH > 0) {
+      const buttonsArea = area.removeFromBottom(totalBtnH);
+      for (const rowList of btnRows) {
+        const row = buttonsArea.removeFromTop(btnH);
+        buttonsArea.removeFromTop(gap);
+        for (const [b, w] of rowList) {
+          b.setBounds(row.removeFromLeft(w));
+          row.removeFromLeft(gap);
+        }
+      }
+      area.removeFromBottom(6);
+    }
     const widthChanged = this.textArea.w !== area.w;
     this.textArea = area;
     if (widthChanged) callAsync(() => this.documentChanged());
