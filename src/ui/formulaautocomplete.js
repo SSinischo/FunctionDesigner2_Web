@@ -4,7 +4,7 @@ import { Component, KeyPress, callAsync } from './juce/component.js';
 import { Rectangle, Point } from './juce/geometry.js';
 import { Justification } from './juce/graphics.js';
 import { TextLayout } from './juce/widgets.js';
-import { Library, categoryName } from '../core/library.js';
+import { Library, categoryName, isValidIdentifier } from '../core/library.js';
 import { CompletionKind, completionsAtCaret, callAtCaret, applyCompletion, shouldStepOverClosingParen } from '../core/completion.js';
 
 const colourFor = (item) => (item.kind === CompletionKind.Parameter ? theme.paramColour : theme.forCategory(item.category));
@@ -118,6 +118,7 @@ export class FormulaAutocomplete {
     this.popup = new Popup();
     this.list = { word: { valid: false, start: 0, end: 0, prefix: '' }, items: [] };
     this.dismissed = false; // Esc was pressed: stay closed until the text changes again
+    this.completesLoneWord = true;
     this.disposed = false;
     this.popup.onChoose = (i) => this.accept(i);
     editor.addListener(this);
@@ -132,6 +133,8 @@ export class FormulaAutocomplete {
   }
 
   isShowing() { return this.popup.isVisible(); }
+  /** Off: when the whole text is a single word, offer no completions for it (the caller lists those itself). */
+  setCompletesLoneWord(b) { this.completesLoneWord = b; }
   hide() { this.popup.setVisible(false); this.list = { word: { valid: false, start: 0, end: 0, prefix: '' }, items: [] }; }
 
   textEditorTextChanged() { this.dismissed = false; this.update(); }
@@ -171,6 +174,7 @@ export class FormulaAutocomplete {
     const parameters = this.proc.document().state.slots.filter((s) => s.inUse()).map((s) => s.name);
     const library = Library.instance();
     const newList = completionsAtCaret(text, caret, parameters, library);
+    if (!this.completesLoneWord && isValidIdentifier(text.trim())) newList.items = [];
     const call = callAtCaret(text, caret, library);
     if (!newList.items.length && !call.function) { this.hide(); return; }
     const same = this.list.items.length === newList.items.length && this.list.items.every((x, i) => x.name === newList.items[i].name);

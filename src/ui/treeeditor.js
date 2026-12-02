@@ -816,6 +816,11 @@ export class TreePanel extends Component {
     qi.setTooltip('Function: wrap. Value: replace. _ = selection.');
     this.addAndMakeVisible(qi);
 
+    // A lone word is completed by the suggestions above (choosing one wraps the selection); the autocomplete
+    // takes over for anything longer, and shows a function's inputs inside its parentheses.
+    this.quickAutocomplete = new FormulaAutocomplete(qi, proc);
+    this.quickAutocomplete.setCompletesLoneWord(false);
+
     this.thumbsButton.setClickingTogglesState(true);
     this.thumbsButton.setTooltip('Node thumbnails');
     this.thumbsButton.onClick = () => this.tree.setShowThumbnails(this.thumbsButton.getToggleState());
