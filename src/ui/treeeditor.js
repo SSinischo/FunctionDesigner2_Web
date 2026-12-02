@@ -15,6 +15,7 @@ import { kThumbSize } from '../core/types.js';
 import { decodeItem, buildPaletteEntries } from './palette.js';
 import { TextPrompt } from './parampanel.js';
 import { LayersView } from './layersview.js';
+import { FormulaAutocomplete } from './formulaautocomplete.js';
 
 const nodeDragPrefix = 'node|';
 const textWidth = (f, s) => (s ? Math.ceil(f.getStringWidthFloat(s)) : 0);
@@ -563,6 +564,7 @@ export class TreeEditor extends Component {
     ed.onEscapeKey = () => this.cancelInlineEdit();
     ed.onFocusLost = () => this.commitInlineEdit();
     this.addAndMakeVisible(ed);
+    this.inlineAutocomplete = new FormulaAutocomplete(ed, this.proc);
     ed.setBounds(b.withWidth(Math.max(b.w + 40, 220)).constrainedWithin(this.getLocalBounds()));
     ed.selectAllWhenFocused = true;
     ed.grabKeyboardFocus();
@@ -592,6 +594,7 @@ export class TreeEditor extends Component {
     const ed = this.inlineEditor;
     if (!ed) return;
     this.inlineEditor = null;
+    this.inlineAutocomplete?.dispose(); this.inlineAutocomplete = null;
     ed.onFocusLost = null; ed.onReturnKey = null; ed.onEscapeKey = null;
     ed.dispose();
     this.removeChildComponent(ed);

@@ -313,6 +313,7 @@ export class Component {
   keyPressed(key) { return false; }
   keyStateChanged(isDown) { return false; }
   setWantsKeyboardFocus(b) { this.wantsFocus = b; }
+  setMouseClickGrabsKeyboardFocus(b) { this.mouseClickGrabsFocus = b; }
   getWantsKeyboardFocus() { return this.wantsFocus; }
   grabKeyboardFocus() { if (desktop) desktop.setFocus(this); }
   giveAwayKeyboardFocus() { if (desktop && desktop.focus === this) desktop.setFocus(null); }
@@ -569,10 +570,12 @@ export class Desktop {
       this.captured = c;
       this.setHover(c, e);
       // focus: the clicked component, or its nearest parent that wants focus
-      let f = c;
-      while (f && !f.wantsFocus) f = f.parent;
-      if (f) this.setFocus(f);
-      else if (this.focus && !this.focus.keepsFocusOnOutsideClick) this.setFocus(null);
+      if (c.mouseClickGrabsFocus !== false) {
+        let f = c;
+        while (f && !f.wantsFocus) f = f.parent;
+        if (f) this.setFocus(f);
+        else if (this.focus && !this.focus.keepsFocusOnOutsideClick) this.setFocus(null);
+      }
       const ev = this.makeEvent(c, e, { clicks: lc.count });
       this.dispatch(c, 'mouseDown', ev);
       if (lc.count === 2 && this.captured === c) this.dispatch(c, 'mouseDoubleClick', this.makeEvent(c, e, { clicks: 2 }));

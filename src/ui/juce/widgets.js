@@ -710,6 +710,7 @@ export class TextEditor extends Component {
     this.indents = { left: 4, top: 4 };
     this.border = { top: 1, left: 1, bottom: 1, right: 1 };
     this.onReturnKey = null; this.onEscapeKey = null; this.onTextChange = null; this.onFocusLost = null;
+    this.listeners = []; this.keyListeners = [];
     this.selectAllWhenFocused = false;
     this.inputRestrictions = null;
     this.wantsFocus = true;
@@ -724,8 +725,15 @@ export class TextEditor extends Component {
     if (this.el && this.el.value !== t) this.el.value = t;
     this.caret = Math.min(this.caret, t.length);
     this.repaint();
-    if (notify) this.onTextChange?.();
+    if (notify) this.notifyTextChanged();
   }
+  /** juce::TextEditor::Listener (textEditorTextChanged, textEditorCaretMoved, textEditorFocusLost) and juce::KeyListener. */
+  addListener(l) { this.listeners.push(l); }
+  removeListener(l) { this.listeners = this.listeners.filter((x) => x !== l); }
+  addKeyListener(l) { this.keyListeners.push(l); }
+  removeKeyListener(l) { this.keyListeners = this.keyListeners.filter((x) => x !== l); }
+  notifyTextChanged() { this.onTextChange?.(); for (const l of [...this.listeners]) l.textEditorTextChanged?.(this); }
+  notifyCaretMoved() { this.onCaretMoved?.(); for (const l of [...this.listeners]) l.textEditorCaretMoved?.(this); }
   getText() { return this.el ? this.el.value : this.text; }
   isEmpty() { return this.getText().length === 0; }
   clear() { this.setText(''); }
@@ -750,9 +758,11 @@ export class TextEditor extends Component {
   getHighlightedRegion() { return this.el ? { start: this.el.selectionStart, end: this.el.selectionEnd } : { start: this.caret, end: this.caret }; }
   insertTextAtCaret(t) {
     if (!this.el) { this.setText(this.text.slice(0, this.caret) + t + this.text.slice(this.caret)); this.caret += t.length; return; }
+    // execCommand keeps the browser's own undo history; it fires the input event, which does the rest.
+    if (document.execCommand && document.execCommand('insertText', false, t)) { this.text = this.el.value; return; }
     this.el.setRangeText(t, this.el.selectionStart, this.el.selectionEnd, 'end');
     this.text = this.el.value;
-    this.onTextChange?.();
+    this.notifyTextChanged();
   }
   setScrollbarsShown() {}
   setScrollToShowCursor() {}
@@ -763,6 +773,12 @@ export class TextEditor extends Component {
   textArea() {
     const b = this.border;
     return new Rectangle(b.left, b.top, this.getWidth() - b.left - b.right, this.getHeight() - b.top - b.bottom);
+  }
+  /** juce::TextEditor::getTextBounds for a single-line editor: where the range {start, end} sits, in the editor's coordinates. */
+  getTextBounds(range) {
+    const a = this.textArea().reduced(this.indents.left, 0), t = this.getText(), f = this.font;
+    const x = a.x + f.getStringWidthFloat(t.slice(0, range.start)) - (this.el ? this.el.scrollLeft : 0);
+    return new Rectangle(Math.trunc(x), a.y, Math.ceil(f.getStringWidthFloat(t.slice(range.start, range.end))), a.h);
   }
   paint(g) {
     const lf = this.getLookAndFeel();
@@ -848,9 +864,14 @@ export class TextEditor extends Component {
         const ok = [...el.value].filter((c) => this.inputRestrictions.allowed.includes(c)).join('');
         if (ok !== el.value) el.value = ok;
       }
-      this.text = el.value; this.onTextChange?.();
+      this.text = el.value; this.notifyTextChanged();
     });
     el.addEventListener('keydown', (ev) => {
+      // Key listeners and the filter see every key first, as in JUCE, so they can claim Enter, Esc, Tab and the arrows.
+      if (this.keyListeners.length || this.keyFilter) {
+        const KP = KeyPress.fromEvent(ev);
+        if (this.keyListeners.some((l) => l.keyPressed(KP, this)) || (this.keyFilter && this.keyFilter(KP))) { ev.preventDefault(); return; }
+      }
       if (ev.key === 'Enter' && !(this.multiLine && this.returnStartsNewLine && !ev.ctrlKey)) {
         ev.preventDefault();
         this.text = el.value;
@@ -858,14 +879,10 @@ export class TextEditor extends Component {
         return;
       }
       if (ev.key === 'Escape') { ev.preventDefault(); this.text = el.value; this.onEscapeKey?.(); if (this.el) this.stopEditing(); return; }
-      if (this.keyFilter) {
-        const KP = KeyPress.fromEvent(ev);
-        if (this.keyFilter(KP)) { ev.preventDefault(); }
-      }
       if (ev.key === 'Tab') ev.preventDefault();
     });
-    el.addEventListener('keyup', () => { this.caret = el.selectionStart; this.onCaretMoved?.(); });
-    el.addEventListener('click', () => { this.caret = el.selectionStart; this.onCaretMoved?.(); });
+    el.addEventListener('keyup', () => { this.caret = el.selectionStart; this.notifyCaretMoved(); });
+    el.addEventListener('click', () => { this.caret = el.selectionStart; this.notifyCaretMoved(); });
     el.addEventListener('blur', () => {
       if (!this.el) return;
       this.text = el.value;
@@ -873,6 +890,7 @@ export class TextEditor extends Component {
       this.stopEditing();
       if (getDesktop() && getDesktop().focus === this) getDesktop().setFocus(null);
       this.onFocusLost?.();
+      for (const l of [...this.listeners]) l.textEditorFocusLost?.(this);
     });
     this.repaint();
     this.trackPosition();

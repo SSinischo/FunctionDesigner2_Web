@@ -6,6 +6,7 @@ import { Justification } from './juce/graphics.js';
 import { TextButton, TextEditor, PopupMenu, PopupMenuOptions, ColourIds as CI } from './juce/widgets.js';
 import { printFormula } from '../core/printer.js';
 import { findNode } from '../core/node.js';
+import { FormulaAutocomplete } from './formulaautocomplete.js';
 
 const labelWidth = () => theme.scaledInt(86);
 const buttonWidth = () => theme.scaledInt(60);
@@ -33,6 +34,7 @@ export class FormulaBar extends Component {
     this.editor.onEscapeKey = () => this.finishEditing();
     this.editor.onFocusLost = () => this.textEditorFocusLost();
     this.addChildComponent(this.editor);
+    this.autocomplete = new FormulaAutocomplete(this.editor, proc);
 
     this.editButton = new TextButton('Edit');
     this.addAndMakeVisible(this.editButton);
@@ -265,6 +267,7 @@ export class FormulaBar extends Component {
 
   finishEditing() {
     this.editing = false;
+    this.autocomplete.hide();
     this.error = '';
     this.editor.setColour(CI.TextEditor.outlineColourId, theme.outline);
     this.editor.setColour(CI.TextEditor.focusedOutlineColourId, theme.accentBlue);
