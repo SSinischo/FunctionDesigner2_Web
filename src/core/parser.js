@@ -218,7 +218,8 @@ class Parser {
       while (args.length < f.args.length) args.push(makeEmpty());
       return makeCall(name, args);
     }
-    if (this.lib.variable(name) != null) return makeVariable(name);
+    const v = this.lib.variable(name);
+    if (v != null) return makeVariable(v.name); // aliases (x, z) become the variable they stand for
     if (this.peek().type === Tok.LParen) throw new ParseError("Unknown function '" + name + "'", tok.pos);
     return makeParam(name);
   }

@@ -517,8 +517,8 @@ export class Library {
     operatorList.push(op("!", "not", "not", 1, 6, false, [ arg("x", "0") ], "1 where the input is 0, otherwise 0.", Category.Logic));
 
     // ---- Variables and constants --------------------------------------------------
-    variableList.push(vdef("phase", Category.Variable, "Position within one cycle of the wave, from 0 to 1. Almost every wave is built from this.", false, 0.0));
-    variableList.push(vdef("frame", Category.Variable, "Position across the wavetable, from 0 to 1. Use it to make the sound change as the frame position moves.", false, 0.0));
+    variableList.push(vdef("phase", Category.Variable, "Position within one cycle of the wave, from 0 to 1. Almost every wave is built from this. Also written x.", false, 0.0));
+    variableList.push(vdef("frame", Category.Variable, "Position across the wavetable, from 0 to 1. Use it to make the sound change as the frame position moves. Also written z.", false, 0.0));
     variableList.push(vdef("harmonic", Category.Variable, "Spectral mode: the harmonic number (1, 2, 3, ...). The formula's value is that harmonic's level.", false, 0.0));
     variableList.push(vdef("drawn", Category.Variable, "Harmonics you draw in the harmonics view while this node is selected, with their phases from the phase strip under it. Each drawn node keeps its own drawing: the wave it makes in waveform mode, its levels in spectral mode.", false, 0.0));
     variableList.push(vdef("curve", Category.Layer, "A curve you draw across the wavetable (first frame to last), from 0 to 1. At each frame it plays the curve's value there: as a layer's strength it says where the layer is heard; in any other input, that input follows your drawing. Each curve node keeps its own curve; draw it in the Layers view.", false, 0.0));
@@ -542,6 +542,10 @@ export class Library {
     functionList.forEach((f, i) => this.functionIndex.set(f.name, i));
     operatorList.forEach((o, i) => (o.arity === 2 ? this.binaryIndex : this.unaryIndex).set(o.symbol, i));
     variableList.forEach((v, i) => this.variableIndex.set(v.name, i));
+
+    // Aliases: x is phase, z is frame (the parser turns them into the real variable).
+    this.variableIndex.set('x', this.variableIndex.get('phase'));
+    this.variableIndex.set('z', this.variableIndex.get('frame'));
 
     // ---- Parse block bodies and argument defaults (needs the indexes above) --------
     const parseOrThrow = (text, context) => {
