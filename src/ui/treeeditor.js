@@ -374,11 +374,10 @@ export class TreeEditor extends Component {
     this.mouseDownId = id;
     if (e.mods.isPopupMenu()) { this.proc.select(id); this.mouseDownId = 0; this.showContextMenu(id); return; }
     if (this.numberValueAt(e.getPosition()) === id) {
+      // Pressing or dragging a constant leaves the selection as it is, so the views keep
+      // showing what was active. A plain click selects the constant on release.
       this.numberDownId = id;
-      // Keep the parent selected while a constant is pressed so a drag shows its effect on the
-      // parent (a lone constant is flat). A plain click selects the constant on release.
-      const parent = this.proc.document().parentAnywhere(id);
-      if (parent) { this.proc.select(parent.id); return; }
+      return;
     }
     this.proc.select(id);
   }
