@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FunctionDesigner2</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #121419; height: 100%; }
+  canvas#fd2 { display: block; position: fixed; left: 0; top: 0; touch-action: none; outline: none; }
+  .fd2-text {
+    position: fixed; box-sizing: border-box; margin: 0; border: 0; outline: 0; background: transparent;
+    resize: none; overflow: hidden; white-space: pre; z-index: 10;
+  }
+  textarea.fd2-text { white-space: pre-wrap; overflow-y: auto; }
+  .fd2-text::selection { background: var(--sel, rgba(92,111,168,0.35)); }
+  #fd2-error { position: fixed; left: 8px; bottom: 8px; color: #e07a7a; font: 12px monospace; z-index: 30; white-space: pre; }
+</style>
+</head>
+<body>
+<canvas id="fd2" tabindex="0"></canvas>
+<div id="fd2-error"></div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
