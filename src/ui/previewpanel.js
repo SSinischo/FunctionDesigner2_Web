@@ -84,6 +84,7 @@ export class PreviewPanel extends Component {
     this.frameSlider = new FrameSlider();
     this.viewArea = new Rectangle(); this.hearingArea = new Rectangle(); this.footerLabelArea = new Rectangle();
     this.lastLiveFrame = -2;
+    this.hoverX = -1; // the wave view's crosshair, in component x; negative when the pointer is elsewhere
     this.yaw = kDefaultYaw; this.pitch = kDefaultPitch; this.zoom = 1;
     this.dragYaw = 0; this.dragPitch = 0; this.rotating = false;
 
@@ -132,6 +133,7 @@ export class PreviewPanel extends Component {
   setShow3D(on) {
     if (this.show3D === on) return;
     this.show3D = on;
+    this.hoverX = -1;
     this.waveTab.setToggleState(!on);
     this.tab3D.setToggleState(on);
     this.axisBox.setVisible(on);
@@ -205,7 +207,7 @@ export class PreviewPanel extends Component {
   }
 
   paintWave(g, area, r) {
-    const a = area.toFloat().reduced(8, 10);
+    const a = this.waveArea();
     const x0 = xForPhase(a, 0), x1 = xForPhase(a, 1);
     g.setColour(theme.screen.getPerceivedBrightness() < theme.panel.getPerceivedBrightness() - 0.2 && !theme.screen.equals(theme.background)
       ? Colours.black.withAlpha(0.25) : theme.panel.withAlpha(0.55));
@@ -264,12 +266,45 @@ export class PreviewPanel extends Component {
         note += this.proc.isMonoMode() ? ' (mono)' : ' (poly)';
       }
       g.drawText(note, area.reduced(10, 4), Justification.bottomLeft, true);
+      this.paintCrosshair(g, a, r.viewFrames, off, scale);
     }
     if (r.silent) {
       g.setColour(theme.warning);
       g.setFont(theme.font(14));
       g.drawText('Silent', new Rectangle(area.x, a.getCentreY() - 28, area.w, 20), Justification.centred);
     }
+  }
+
+  paintCrosshair(g, a, wave, off, scale) {
+    if (this.hoverX < a.x || this.hoverX > a.getRight()) return;
+    // The phase under the pointer (-0.5..1.5 across the view) and the wave's value there,
+    // interpolated between samples the same way the trace joins them.
+    const hx = this.hoverX;
+    const phase = (hx - a.x) / a.w * 2 - 0.5;
+    const pos = phase * kDisplaySize;
+    const i0 = Math.floor(pos);
+    const sample = (i) => wave[off + (((i % kDisplaySize) + kDisplaySize) % kDisplaySize)];
+    const v0 = sample(i0);
+    const value = v0 + (sample(i0 + 1) - v0) * (pos - i0);
+    const y = a.getCentreY() - Math.min(1.2, Math.max(-1.2, value / scale)) * a.h * 0.5;
+    g.setColour(theme.text.withAlpha(0.4));
+    g.drawVerticalLine(Math.trunc(hx), a.y, a.getBottom());
+    g.drawHorizontalLine(Math.trunc(y), a.x, a.getRight());
+    g.setColour(theme.text.withAlpha(0.85));
+    g.fillEllipse(new Rectangle(5, 5).withCentre(new Point(hx, y)));
+    // The readout sits above and right of the centre, flipping sides to stay inside the plot.
+    const readout = 'x ' + phase.toFixed(3) + '  y ' + value.toFixed(3);
+    const font = theme.mono(10);
+    const w = Math.ceil(font.getStringWidthFloat(readout)) + 8, h = theme.scaled(14);
+    const gap = 6;
+    const tx = hx + gap + w <= a.getRight() ? hx + gap : hx - gap - w;
+    const ty = y - gap - h >= a.y ? y - gap - h : y + gap;
+    const tag = new Rectangle(tx, ty, w, h);
+    g.setColour(theme.screen.withAlpha(0.85));
+    theme.fillBox(g, tag, 3);
+    g.setColour(theme.textDim);
+    g.setFont(font);
+    g.drawText(readout, tag, Justification.centred, false);
   }
 
   paint3D(g, area, r) {
@@ -386,7 +421,13 @@ export class PreviewPanel extends Component {
     }
   }
 
-  mouseMove(e) { this.setMouseCursor(this.show3D && this.viewArea.contains(e.getPosition()) ? MouseCursor.DraggingHandCursor : MouseCursor.NormalCursor); }
+  waveArea() { return this.viewArea.toFloat().reduced(8, 10); }
+  mouseMove(e) {
+    this.setMouseCursor(this.show3D && this.viewArea.contains(e.getPosition()) ? MouseCursor.DraggingHandCursor : MouseCursor.NormalCursor);
+    this.setHoverX(!this.show3D && this.waveArea().contains(e.position) ? e.position.x : -1);
+  }
+  mouseExit() { this.setHoverX(-1); }
+  setHoverX(x) { if (x !== this.hoverX) { this.hoverX = x; this.repaint(this.viewArea); } }
   mouseDown(e) {
     if (e.mods.isPopupMenu() && this.viewArea.contains(e.getPosition())) {
       this.rotating = false;
@@ -399,7 +440,7 @@ export class PreviewPanel extends Component {
     this.dragPitch = this.pitch;
   }
   mouseDrag(e) {
-    if (!this.rotating) return;
+    if (!this.rotating) { this.setHoverX(!this.show3D && this.waveArea().contains(e.position) ? e.position.x : -1); return; }
     this.yaw = this.dragYaw + e.getDistanceFromDragStartX() * 0.01;
     this.pitch = Math.min(1.5, Math.max(0, this.dragPitch + e.getDistanceFromDragStartY() * 0.01));
     this.repaint(this.viewArea);
