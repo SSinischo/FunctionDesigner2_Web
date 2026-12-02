@@ -364,10 +364,16 @@ export class TreeEditor extends Component {
     this.dragStarted = false; this.mouseDownId = 0; this.numberDownId = 0;
     if (id === 0 || id === kNewSketchId) return;
     if (tog.on) { this.proc.toggleCollapsed(id); return; }
-    this.proc.select(id);
     this.mouseDownId = id;
-    if (e.mods.isPopupMenu()) { this.mouseDownId = 0; this.showContextMenu(id); return; }
-    if (this.numberValueAt(e.getPosition()) === id) this.numberDownId = id;
+    if (e.mods.isPopupMenu()) { this.proc.select(id); this.mouseDownId = 0; this.showContextMenu(id); return; }
+    if (this.numberValueAt(e.getPosition()) === id) {
+      this.numberDownId = id;
+      // Keep the parent selected while a constant is pressed so a drag shows its effect on the
+      // parent (a lone constant is flat). A plain click selects the constant on release.
+      const parent = this.proc.document().parentAnywhere(id);
+      if (parent) { this.proc.select(parent.id); return; }
+    }
+    this.proc.select(id);
   }
 
   numberValueAt(p) {
@@ -424,7 +430,10 @@ export class TreeEditor extends Component {
   }
 
   mouseUp() {
+    const clickedNumber = this.numberDownId;
+    const plainNumberClick = clickedNumber !== 0 && !this.numberDragging && !this.dragStarted;
     if (this.numberDragging) { this.numberDragging = false; this.proc.endNumberDrag(); }
+    if (plainNumberClick) this.proc.select(clickedNumber);
     this.numberDownId = 0; this.mouseDownId = 0; this.dragStarted = false;
   }
 
