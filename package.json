@@ -1,1 +1,6 @@
-{ "name": "functiondesigner2-web", "private": true, "type": "module" }
+{
+  "name": "functiondesigner2-web",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node tools/build.mjs" }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "fd2",
+  "deploy": {
+    "install": "true",
+    "build": "npm run build",
+    "output_directory": "dist"
+  }
+}
