@@ -552,7 +552,8 @@ export function drawSpectrum(g, area, bars, colour, tinted = true) {
   for (let h = 0; h < n; ++h) {
     const height = hClamp(h) * area.h;
     if (height <= 0.5) continue;
-    const bar = new Rectangle(area.x + h * barW + 1, floorY - height, Math.max(1, barW - 2), height);
+    const gap = style.bars === Bars.Pins ? 0 : 1; // space between neighbouring bars
+    const bar = new Rectangle(area.x + h * barW + gap * 0.5, floorY - height, Math.max(1, barW - gap), height);
     const c = colourOf(h);
     const t = n > 1 ? h / (n - 1) : 0;
     switch (style.bars) {
@@ -563,7 +564,7 @@ export function drawSpectrum(g, area, bars, colour, tinted = true) {
         break;
       case Bars.Pins: {
         const cx = bar.getCentreX();
-        const w = Math.max(1.5, barW * 0.55);
+        const w = Math.max(1.5, barW);
         g.setGradientFill(new ColourGradient(c.withMultipliedAlpha(0.3), 0, bar.y, c.withMultipliedAlpha(0.02), 0, floorY, false));
         g.fillRect(new Rectangle(cx - w * 0.5, bar.y, w, height));
         g.setColour(c.withMultipliedAlpha(0.55));
