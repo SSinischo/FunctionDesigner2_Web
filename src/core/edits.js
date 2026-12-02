@@ -200,6 +200,8 @@ export function substituteArgs(body, args) {
   copy.bypassed = body.bypassed;
   copy.levels = body.levels.slice();
   copy.phases = body.phases.slice();
+  copy.partialLevels = new Map(body.partialLevels);
+  copy.partialPhases = new Map(body.partialPhases);
   copy.curve = body.curve.clone();
   copy.sample = body.sample;
   copy.id = newNodeId();

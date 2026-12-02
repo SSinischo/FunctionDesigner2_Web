@@ -5,7 +5,7 @@ import {
   RegPhase, RegFrame, RegHarmonic, RegRand, kNumVarRegisters,
 } from './compiler.js';
 import {
-  Mode, kTableSize, kDefaultFrames, kMaxHarmonic, kNumMipLevels, kSpectralBins, kDrawnHarmonics, kDisplaySize,
+  Mode, kTableSize, kDefaultFrames, kMaxHarmonic, kNumMipLevels, kSpectralBins, kDrawnHarmonics, kThumbHarmonics, kDisplaySize,
   kViewHarmonics, kThumbSize, kSweepSteps, clampFrameCount, mipLevelSize,
 } from './types.js';
 import { fftOfSize } from './fft.js';
@@ -335,7 +335,7 @@ export function render(rq) {
       analyse(bufRe, bufIm, viewWaves, o, out.viewHarmonics, out.viewPhases, ho, kViewHarmonics);
     }
 
-    const span = spectral ? kDrawnHarmonics : n;
+    const span = spectral ? kThumbHarmonics : n;
     for (const [thumb, reg] of thumbEntries) {
       const src = reg * n, to = f * kThumbSize;
       for (let i = 0; i < kThumbSize; ++i) thumb[to + i] = sanitize(regs[src + Math.trunc(i * span / kThumbSize)]);

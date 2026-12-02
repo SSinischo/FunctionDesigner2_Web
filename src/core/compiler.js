@@ -1,7 +1,7 @@
 // Port of src/core/Compiler.{h,cpp}: compiles a tree to a register program and runs it vectorised.
 import { NodeKind, visitTree } from './node.js';
 import { Library, CycleFx, cpow } from './library.js';
-import { kDrawnHarmonics } from './types.js';
+import { kDrawnHarmonics, kHarmonicTicks } from './types.js';
 import { curveValue } from './curve.js';
 import { fftOfSize } from './fft.js';
 import { clamp } from './util.js';
@@ -36,7 +36,7 @@ export class Program {
     this.usesFrame = false;
     this.usesHarmonic = false;
     this.usesDrawn = false;
-    this.drawnInputs = []; // { reg, levels, phases }
+    this.drawnInputs = []; // { reg, levels, phases, partialLevels, partialPhases }
     this.curves = [];
     this.samples = [];
     this.usesPhase = false;
@@ -154,7 +154,8 @@ class Compiler {
             case 'harmonic': prog.usesHarmonic = true; return RegHarmonic;
             case 'drawn': {
               prog.usesDrawn = true;
-              const input = { reg: this.newRegister(), levels: n.levels.slice(), phases: n.phases.slice() };
+              const input = { reg: this.newRegister(), levels: n.levels.slice(), phases: n.phases.slice(),
+                partialLevels: new Map(n.partialLevels), partialPhases: new Map(n.partialPhases) };
               prog.drawnInputs.push(input);
               return input.reg;
             }
@@ -277,7 +278,22 @@ export function fillDrawnRegisters(program, regs, n, spectral) {
     const count = Math.min(input.levels.length, kDrawnHarmonics);
     if (spectral) {
       for (let i = 0; i < Math.min(count, n); ++i) regs[off + i] = input.levels[i];
+      // An in-between harmonic has no bin of its own: it is shared between the whole harmonics either side.
+      for (const [tick, a] of input.partialLevels) {
+        const below = Math.trunc(tick / kHarmonicTicks);
+        const frac = (tick % kHarmonicTicks) / kHarmonicTicks;
+        if (below >= 1 && below <= n) regs[off + below - 1] += a * (1.0 - frac);
+        if (below + 1 <= n) regs[off + below] += a * frac;
+      }
       continue;
+    }
+    // In-between harmonics: sines that don't fit a whole number of times in the cycle, so they jump at its end.
+    for (const [tick, a] of input.partialLevels) {
+      if (a === 0 || tick >= kHarmonicTicks * (n >> 1)) continue;
+      const ph = input.partialPhases.get(tick);
+      const p = ph !== undefined ? 6.283185307179586 * ph : 0.0;
+      const cycles = tick / kHarmonicTicks;
+      for (let i = 0; i < n; ++i) regs[off + i] += a * Math.sin(6.283185307179586 * cycles * i / n + p);
     }
     for (let h = 1; h <= count && h < (n >> 1); ++h) {
       const a = input.levels[h - 1];

@@ -21,6 +21,8 @@ export class Node {
     this.id = 0;
     this.levels = []; // a 'drawn' variable's harmonic levels (index 0 = harmonic 1)
     this.phases = []; // a 'drawn' variable's harmonic phases (0..1)
+    this.partialLevels = new Map(); // a 'drawn' variable's in-between harmonics: tick (1/kHarmonicTicks of a harmonic,
+    this.partialPhases = new Map(); // never a whole harmonic) -> level or phase, as above; nonzero entries only
     this.curve = new Curve();
     this.sample = null; // SampleTable (shared, immutable)
   }
@@ -58,6 +60,8 @@ export function cloneTree(node, freshIds) {
   copy.id = freshIds ? newNodeId() : node.id;
   copy.levels = node.levels.slice();
   copy.phases = node.phases.slice();
+  copy.partialLevels = new Map(node.partialLevels);
+  copy.partialPhases = new Map(node.partialPhases);
   copy.curve = node.curve.clone();
   copy.sample = node.sample;
   for (const c of node.children) copy.children.push(c ? cloneTree(c, freshIds) : makeEmpty());
@@ -161,8 +165,14 @@ export function makeSampleNode(table) {
 export function transferDrawings(from, to) {
   const source = drawnNodes(from), dest = drawnNodes(to);
   for (let i = 0; i < source.length && i < dest.length; ++i) {
-    if (dest[i].levels.length === 0) dest[i].levels = source[i].levels.slice();
-    if (dest[i].phases.length === 0) dest[i].phases = source[i].phases.slice();
+    if (dest[i].levels.length === 0 && dest[i].partialLevels.size === 0) {
+      dest[i].levels = source[i].levels.slice();
+      dest[i].partialLevels = new Map(source[i].partialLevels);
+    }
+    if (dest[i].phases.length === 0 && dest[i].partialPhases.size === 0) {
+      dest[i].phases = source[i].phases.slice();
+      dest[i].partialPhases = new Map(source[i].partialPhases);
+    }
   }
   const sc = curveNodes(from), dc = curveNodes(to);
   for (let i = 0; i < sc.length && i < dc.length; ++i)

@@ -5,11 +5,29 @@ import { Rectangle } from './juce/geometry.js';
 import { Justification } from './juce/graphics.js';
 import { PopupMenu, PopupMenuOptions } from './juce/widgets.js';
 import { gainToDecibels } from '../engine/juce.js';
-import { HarmonicChannel, HarmonicOp, harmonicOpGenerates } from '../core/harmonicops.js';
-import { kDrawnHarmonics, kViewHarmonics } from '../core/types.js';
+import { HarmonicChannel, HarmonicOp, harmonicOpGenerates, drawnValueAt, hasDrawnLevels } from '../core/harmonicops.js';
+import { kDrawnHarmonics, kViewHarmonics, kHarmonicTicks, kMaxHarmonicTick } from '../core/types.js';
 import { roundToInt } from '../plugin/parameters.js';
 
-const kBars = kDrawnHarmonics;
+const kBars = 64; // bars across the strip
+/** The grid multipliers on offer, as steps in 1/kHarmonicTicks of a harmonic: 8x down to 1/32x. */
+const kGridSteps = [256, 128, 64, 32, 16, 8, 4, 2, 1];
+const isGridStep = (step) => kGridSteps.includes(step);
+// The first bar is at 0 (the DC, never drawn) only on grids coarser than 1x, so harmonic 1 still shows.
+const minGridStart = (step) => (step > kHarmonicTicks ? 0 : step);
+const maxGridStart = (step, bars) => Math.max(minGridStart(step), Math.trunc((kMaxHarmonicTick - (bars - 1) * step) / step) * step);
+/** A grid position as text: "3", "1.25". */
+export const positionText = (tick) => String(tick / kHarmonicTicks);
+/** A grid step as its multiplier: "8x", "1x", "1/4x". */
+export const stepText = (step) => (step >= kHarmonicTicks ? step / kHarmonicTicks + 'x' : '1/' + kHarmonicTicks / step + 'x');
+
+/** The loudest harmonic in the whole wavetable: the view's full height, so moving the frame shows real level changes. */
+function viewPeak(r) {
+  let peak = 1.0e-9;
+  const n = Math.min(r.viewHarmonics.length, r.numFrames * kViewHarmonics);
+  for (let i = 0; i < n; ++i) peak = Math.max(peak, r.viewHarmonics[i]);
+  return peak;
+}
 const derivedColour = () => theme.accent;
 const drawnColour = () => theme.warning;
 const DEG = '°';
@@ -33,13 +51,16 @@ export class HarmonicsView extends Component {
     this.proc = proc;
     this.channel = channel;
     this.barsArea = new Rectangle(); this.labelArea = new Rectangle(); this.titleArea = new Rectangle();
-    this.shownFrame = -1;
+    this.shownFrame = -1; this.shownStep = -1; this.shownStart = -1;
+    // The grid control under the title (empty when it doesn't fit), and wheel movement not yet turned into a step.
+    this.gridMinus = new Rectangle(); this.gridChip = new Rectangle(); this.gridPlus = new Rectangle();
+    this.wheelZoom = 0; this.wheelScroll = 0;
     this.drawing = false; this.lastBar = -1; this.lastValue = 0;
     this.hoverBar = -1; this.hoverValue = '';
     this.evenOnly = false; this.oddOnly = false; this.snapQuarters = false; this.scaleByHarmonic = false;
     this.onCollapsedChanged = null;
-    this.setTooltip(this.isPhaseView() ? 'Harmonic phase (0-360 deg). Green: formula. Orange: selected drawn node.'
-      : 'Harmonic levels (dB). Green: formula. Orange: selected drawn node.');
+    this.setTooltip(this.isPhaseView() ? 'Harmonic phase (0-360 deg). Green: formula. Orange: selected drawn node. Wheel: scroll. Ctrl+wheel: grid.'
+      : 'Harmonic levels. Green: formula. Orange: selected drawn node. Wheel: scroll. Ctrl+wheel: grid.');
     this.setMouseCursor(MouseCursor.CrosshairCursor);
     this.listener = { renderUpdated: () => this.repaint(), documentChanged: () => this.repaint() };
     proc.addListener(this.listener);
@@ -58,6 +79,8 @@ export class HarmonicsView extends Component {
   displayPosition() { return this.proc.displayFramePosition(); }
   timerCallback() {
     if (this.isCollapsed()) return;
+    // The other strip changed the shared grid.
+    if (this.gridStep() !== this.shownStep || this.gridStart() !== this.shownStart) { this.repaint(); return; }
     const r = this.proc.latestRender();
     if (r && r.frameIndex(this.displayPosition()) !== this.shownFrame) this.repaint();
   }
@@ -67,15 +90,74 @@ export class HarmonicsView extends Component {
     this.titleArea = this.isCollapsed() ? this.getLocalBounds() : this.labelArea.withHeight(theme.scaledInt(18)).expanded(4, 2);
     area.removeFromLeft(8);
     this.barsArea = area.withTrimmedTop(2).withTrimmedBottom(theme.scaledInt(13));
+    // The grid control: a row under the title, when there's room for it.
+    this.gridMinus = new Rectangle(); this.gridChip = new Rectangle(); this.gridPlus = new Rectangle();
+    const labels = this.labelArea.withTrimmedTop(theme.scaledInt(18) + 1);
+    if (!this.isCollapsed() && labels.h >= theme.scaledInt(16)) {
+      const row = labels.removeFromTop(theme.scaledInt(16)).withWidth(Math.min(labels.w, theme.scaledInt(96)));
+      this.gridMinus = row.removeFromLeft(theme.scaledInt(18));
+      this.gridPlus = row.removeFromRight(theme.scaledInt(18));
+      this.gridChip = row.reduced(2, 0);
+    }
   }
   barAt(x) { const w = this.barsArea.w / kBars; return Math.min(kBars - 1, Math.max(0, Math.trunc((x - this.barsArea.x) / w))); }
+
+  // The grid, shared with the other strip through the processor.
+  gridStep() { const step = this.proc.uiHarmonicStep; return isGridStep(step) ? step : kHarmonicTicks; }
+  gridStart() {
+    const step = this.gridStep();
+    const start = Math.trunc(this.proc.uiHarmonicStart / step) * step;
+    return Math.min(maxGridStart(step, kBars), Math.max(minGridStart(step), start));
+  }
+  tickAt(bar) { return this.gridStart() + bar * this.gridStep(); }
+  xForTick(tick) { return this.barsArea.x + ((tick - this.gridStart()) / this.gridStep() + 0.5) * (this.barsArea.w / kBars); }
+  /** How many whole harmonics the "whole spectrum" operations fill: up to the last one in view. */
+  harmonicsInView() { return Math.min(kDrawnHarmonics, Math.max(1, Math.trunc(this.tickAt(kBars - 1) / kHarmonicTicks))); }
+  setGrid(step, start) {
+    if (!isGridStep(step)) return;
+    start = Math.min(maxGridStart(step, kBars), Math.max(minGridStart(step), Math.trunc(start / step) * step));
+    this.proc.uiHarmonicStep = step;
+    this.proc.uiHarmonicStart = start;
+    this.repaint();
+  }
+  setGridStep(step) {
+    const oldStep = this.gridStep(), oldStart = this.gridStart();
+    if (step === oldStep || !isGridStep(step)) return;
+    // Keep the harmonic last drawn or clicked where it is on screen; if it's out of view, keep the middle.
+    let anchor = this.proc.uiHarmonicAnchor;
+    let bar = (anchor - oldStart) / oldStep;
+    if (bar < 0 || bar > kBars - 1) { bar = kBars / 2; anchor = oldStart + (kBars / 2) * oldStep; }
+    this.setGrid(step, roundToInt((anchor - bar * step) / step) * step);
+    this.proc.setStatus('Grid ' + stepText(step));
+  }
+  stepGrid(dir) {
+    const i = kGridSteps.indexOf(this.gridStep());
+    if (i + dir >= 0 && i + dir < kGridSteps.length) this.setGridStep(kGridSteps[i + dir]);
+  }
+  scrollBars(bars) { if (bars !== 0) this.setGrid(this.gridStep(), this.gridStart() + bars * this.gridStep()); }
+  setAnchor(bar) { this.proc.uiHarmonicAnchor = this.tickAt(Math.min(kBars - 1, Math.max(0, bar))); }
+  showGridMenu() {
+    const m = new PopupMenu();
+    m.addSectionHeader('Grid');
+    kGridSteps.forEach((step, i) => m.addItem(i + 1, stepText(step), true, step === this.gridStep()));
+    m.showMenuAsync(new PopupMenuOptions().withTargetComponent(this).withMousePosition(), (r) => {
+      if (r >= 1 && r <= kGridSteps.length) this.setGridStep(kGridSteps[r - 1]);
+    });
+  }
   valueAt(y) {
     const v = Math.min(1, Math.max(0, (this.barsArea.getBottom() - y) / this.barsArea.h));
     return this.snapQuarters ? Math.round(v * 4) / 4 : v;
   }
-  canDrawBar(bar) { const even = (bar + 1) % 2 === 0; return !((this.evenOnly && !even) || (this.oddOnly && even)); }
-  storedValue(bar, shown) { return this.scaleByHarmonic && !this.isPhaseView() ? shown / (bar + 1) : shown; }
-  shownValue(bar, stored) { return this.scaleByHarmonic && !this.isPhaseView() ? Math.min(1, stored * (bar + 1)) : stored; }
+  canDrawAt(tick) {
+    if (tick <= 0 || tick > kMaxHarmonicTick) return false;
+    if (!this.evenOnly && !this.oddOnly) return true;
+    // Even or odd only: whole harmonics only.
+    const whole = tick % kHarmonicTicks === 0;
+    const even = whole && (tick / kHarmonicTicks) % 2 === 0;
+    return whole && !((this.evenOnly && !even) || (this.oddOnly && even));
+  }
+  storedValue(tick, shown) { return this.scaleByHarmonic && !this.isPhaseView() ? Math.min(1, shown / (tick / kHarmonicTicks)) : shown; }
+  shownValue(tick, stored) { return this.scaleByHarmonic && !this.isPhaseView() ? Math.min(1, stored * (tick / kHarmonicTicks)) : stored; }
 
   paintTitle(g, labels) {
     const row = labels.removeFromTop(theme.scaledInt(18));
@@ -84,6 +166,47 @@ export class HarmonicsView extends Component {
       row.removeFromLeft(3);
       theme.drawSectionTitle(g, row, 'Phase', null, false);
     } else theme.drawSectionTitle(g, row, 'Harmonics');
+  }
+  paintGridControl(g, labels) {
+    if (this.gridChip.isEmpty()) return;
+    labels.removeFromTop(this.gridChip.getBottom() - labels.y + 2);
+    const step = this.gridStep();
+    const drawArrow = (r, text, enabled) => {
+      g.setColour(enabled ? theme.textDim : theme.textFaint.withAlpha(0.4));
+      g.setFont(theme.font(13, true));
+      g.drawText(text, r, Justification.centred, false);
+    };
+    drawArrow(this.gridMinus, '\u2212', step !== kGridSteps[kGridSteps.length - 1]);
+    drawArrow(this.gridPlus, '+', step !== kGridSteps[0]);
+    g.setColour(theme.outline.withAlpha(0.8));
+    theme.strokeBox(g, this.gridChip.toFloat().reduced(0.5), this.gridChip.h * 0.5, 1);
+    g.setColour(step === kHarmonicTicks ? theme.textDim : theme.accentBlue);
+    g.setFont(theme.mono(10.5));
+    g.drawText(stepText(step), this.gridChip, Justification.centred, false);
+  }
+  paintAxis(g) {
+    const b = this.barsArea, barW = b.w / kBars, step = this.gridStep();
+    g.setColour(theme.textFaint);
+    g.setFont(theme.font(10));
+    const numW = theme.scaled(40), numH = theme.scaled(12);
+    // The first bar, then every 8th grid position (1x: 1, 8, 16, ...), never crowded.
+    let lastLabelled = -100;
+    for (let i = 0; i < kBars; ++i) {
+      const tick = this.tickAt(i);
+      if ((i !== 0 && Math.trunc(tick / step) % 8 !== 0) || i - lastLabelled < 5) continue;
+      g.drawText(positionText(tick), new Rectangle(b.x + i * barW, b.getBottom() + 1, numW, numH), Justification.centredLeft);
+      lastLabelled = i;
+    }
+    // Where the view is among all the harmonics, when it can scroll.
+    const minStart = minGridStart(step), maxStart = maxGridStart(step, kBars);
+    if (maxStart > minStart) {
+      const span = kMaxHarmonicTick - minStart;
+      const track = new Rectangle(b.x, b.y - 3, b.w, 2);
+      const x0 = (this.gridStart() - minStart) / span, x1 = (this.tickAt(kBars - 1) - minStart) / span;
+      g.setColour(theme.outline.withAlpha(0.5)); g.fillRect(track);
+      g.setColour(theme.accentBlue.withAlpha(0.7));
+      g.fillRect(track.withX(track.x + x0 * track.w).withWidth(Math.max(3, (x1 - x0) * track.w)));
+    }
   }
   paintCollapsed(g) {
     const row = this.getLocalBounds().reduced(10, 0);
@@ -100,12 +223,9 @@ export class HarmonicsView extends Component {
     if (this.isCollapsed()) { this.paintCollapsed(g); return; }
     const dn = this.proc.selectedDrawnNode();
     if (dn) this.paintDrawn(g, dn); else this.paintDerived(g, this.displayPosition());
-    const barW = this.barsArea.w / kBars;
-    g.setColour(theme.textFaint);
-    g.setFont(theme.font(10));
-    const numW = theme.scaled(24), numH = theme.scaled(12);
-    for (const h of [1, 8, 16, 24, 32, 40, 48, 56, 64])
-      g.drawText(String(h), new Rectangle(this.barsArea.x + (h - 1) * barW, this.barsArea.getBottom() + 1, numW, numH), Justification.centredLeft);
+    this.shownStep = this.gridStep();
+    this.shownStart = this.gridStart();
+    this.paintAxis(g);
     this.paintHover(g);
   }
 
@@ -117,7 +237,7 @@ export class HarmonicsView extends Component {
     g.setColour(active.withAlpha(this.drawing ? 0.16 : 0.1)); g.fillRect(column);
     g.setColour(active.withAlpha(0.7)); g.fillRect(column.x, column.getBottom() - 1, column.w, 2);
     const numberFont = theme.font(11, true), valueFont = theme.mono(10.5);
-    const number = String(this.hoverBar + 1);
+    const number = positionText(this.tickAt(this.hoverBar));
     const numberW = numberFont.getStringWidthFloat(number);
     const valueW = this.hoverValue ? valueFont.getStringWidthFloat(this.hoverValue) + 6 : 0;
     const pad = theme.scaled(10);
@@ -156,6 +276,7 @@ export class HarmonicsView extends Component {
     {
       const labels = this.labelArea.clone();
       this.paintTitle(g, labels);
+      this.paintGridControl(g, labels);
       if (labels.h >= theme.scaledInt(12))
         drawLegendSwatch(g, labels.removeFromTop(theme.scaledInt(15)), derivedColour(), 'from the formula');
       if (labels.h >= theme.scaledInt(13)) {
@@ -179,21 +300,28 @@ export class HarmonicsView extends Component {
     this.shownFrame = frame;
     const mo = frame * kViewHarmonics;
     const mags = r.viewHarmonics, phases = r.viewPhases;
-    let peak = 1.0e-9;
-    for (let f = 0; f < r.numFrames; ++f)
-      for (let h = 0; h < kBars; ++h) peak = Math.max(peak, mags[f * kViewHarmonics + h]);
+    const peak = viewPeak(r);
+    // The whole harmonic at a bar (0-based), or -1 where the bar is between harmonics: those show nothing.
+    const harmonicAt = (bar) => {
+      const tick = this.tickAt(bar);
+      return tick > 0 && tick % kHarmonicTicks === 0 && tick / kHarmonicTicks <= kViewHarmonics ? tick / kHarmonicTicks - 1 : -1;
+    };
+    // Levels are linear (as in Serum): Copy Harmonics gives a drawing with exactly these heights.
     const bars = Array.from({ length: kBars }, () => ({ height: 0, level: 0, alpha: 1 }));
-    for (let h = 0; h < kBars; ++h) {
-      const db = gainToDecibels(mags[mo + h] / peak, -60);
-      const loudness = (db + 60) / 60;
+    for (let b = 0; b < kBars; ++b) {
+      const h = harmonicAt(b);
+      if (h < 0) continue;
+      const level = mags[mo + h] / peak;
+      const loudness = (gainToDecibels(level, -60) + 60) / 60;
       if (loudness <= 0.01) continue;
-      const height = this.isPhaseView() ? Math.max(1.5 / this.barsArea.h, phases[mo + h]) : loudness;
+      const height = this.isPhaseView() ? Math.max(1.5 / this.barsArea.h, phases[mo + h]) : level;
       const alpha = h % 2 === 0 ? 0.85 : 0.65;
-      bars[h] = { height, level: loudness, alpha: this.isPhaseView() ? alpha * (0.35 + 0.65 * loudness) : alpha };
+      bars[b] = { height, level: loudness, alpha: this.isPhaseView() ? alpha * (0.35 + 0.65 * loudness) : alpha };
     }
     if (this.hoverBar >= 0 && this.hoverBar < kBars) {
-      const db = gainToDecibels(mags[mo + this.hoverBar] / peak, -60);
-      this.hoverValue = this.isPhaseView() ? roundToInt(phases[mo + this.hoverBar] * 360) + DEG : (db <= -59.9 ? 'off' : db.toFixed(1) + ' dB');
+      const h = harmonicAt(this.hoverBar);
+      const db = h < 0 ? -60 : gainToDecibels(mags[mo + h] / peak, -60);
+      this.hoverValue = h < 0 ? '' : this.isPhaseView() ? roundToInt(phases[mo + h] * 360) + DEG : (db <= -59.9 ? 'off' : db.toFixed(1) + ' dB');
     }
     theme.drawSpectrum(g, this.barsArea.toFloat(), bars, derivedColour());
   }
@@ -203,6 +331,7 @@ export class HarmonicsView extends Component {
     {
       const labels = this.labelArea.clone();
       this.paintTitle(g, labels);
+      this.paintGridControl(g, labels);
       if (labels.h >= theme.scaledInt(12))
         drawLegendSwatch(g, labels.removeFromTop(theme.scaledInt(15)), drawnColour(), 'drawn (this node)');
       if (labels.h >= theme.scaledInt(13)) {
@@ -223,28 +352,29 @@ export class HarmonicsView extends Component {
     g.setColour(drawnColour().withAlpha(0.06)); theme.fillBox(g, field, 5);
     g.setColour(drawnColour().withAlpha(0.45)); theme.strokeBox(g, field.reduced(0.5), 5, 1);
     this.paintGrid(g);
+    // Bars you can't draw on (even/odd only, the DC) are shaded.
     const barW = this.barsArea.w / kBars;
-    if (this.evenOnly || this.oddOnly) {
-      g.setColour(theme.background.withAlpha(0.55));
-      for (let h = 0; h < kBars; ++h)
-        if (!this.canDrawBar(h)) g.fillRect(new Rectangle(this.barsArea.x + h * barW, this.barsArea.y, barW, this.barsArea.h));
-    }
-    let any = false;
+    g.setColour(theme.background.withAlpha(0.55));
+    for (let b = 0; b < kBars; ++b)
+      if (!this.canDrawAt(this.tickAt(b))) g.fillRect(new Rectangle(this.barsArea.x + b * barW, this.barsArea.y, barW, this.barsArea.h));
+    const any = this.isPhaseView() ? node.partialPhases.size > 0 || values.some((x) => x > 0) : hasDrawnLevels(node);
+    this.paintBetween(g, node);
     const bars = Array.from({ length: kBars }, () => ({ height: 0, level: 0, alpha: 1 }));
-    for (let h = 0; h < kBars; ++h) {
-      const stored = h < values.length ? values[h] : 0;
-      const audible = h < node.levels.length && node.levels[h] > 0;
-      any = any || stored > 0;
-      let height = this.shownValue(h, stored);
+    for (let b = 0; b < kBars; ++b) {
+      const tick = this.tickAt(b);
+      const h = tick / kHarmonicTicks - 1; // for odd / even shading
+      const stored = drawnValueAt(node, this.channel, tick);
+      const audible = drawnValueAt(node, HarmonicChannel.Levels, tick) > 0;
+      let height = this.shownValue(tick, stored);
       if (this.isPhaseView()) {
         if (!audible && stored <= 0) continue;
         height = Math.max(1.5 / this.barsArea.h, height);
       } else if (stored <= 0) continue;
       const alpha = (h % 2 === 0 ? 0.85 : 0.65) * (this.isPhaseView() && !audible ? 0.4 : 1);
-      bars[h] = { height, level: height, alpha };
+      bars[b] = { height, level: height, alpha };
     }
     if (this.hoverBar >= 0 && this.hoverBar < kBars) {
-      const stored = this.hoverBar < values.length ? values[this.hoverBar] : 0;
+      const stored = drawnValueAt(node, this.channel, this.tickAt(this.hoverBar));
       this.hoverValue = this.isPhaseView() ? roundToInt(stored * 360) + DEG : (stored <= 0 ? 'off' : gainToDecibels(stored, -96).toFixed(1) + ' dB');
     }
     theme.drawSpectrum(g, this.barsArea.toFloat(), bars, drawnColour(), false);
@@ -255,9 +385,40 @@ export class HarmonicsView extends Component {
     }
   }
 
+  /** Drawn harmonics off the grid: a thin pin at each one's exact place. */
+  paintBetween(g, node) {
+    const step = this.gridStep(), phases = this.isPhaseView(), b = this.barsArea;
+    const floorY = b.getBottom(), h = b.h;
+    // Every drawn harmonic off the grid and in view, the tallest per pixel column.
+    const tallest = new Float32Array(Math.max(1, Math.trunc(b.w))).fill(-1);
+    const add = (tick) => {
+      if (tick % step === 0) return; // on the grid: it has its bar
+      const level = drawnValueAt(node, HarmonicChannel.Levels, tick), value = drawnValueAt(node, this.channel, tick);
+      if (phases ? (level <= 0 && value <= 0) : value <= 0) return;
+      const x = Math.floor(this.xForTick(tick)) - b.x;
+      if (x < 0 || x >= tallest.length) return;
+      tallest[x] = Math.max(tallest[x], phases ? Math.max(1.5 / h, value) : this.shownValue(tick, value));
+    };
+    const whole = phases ? node.phases : node.levels;
+    for (let i = 0; i < Math.max(whole.length, node.levels.length); ++i) add((i + 1) * kHarmonicTicks);
+    for (const tick of node.partialLevels.keys()) add(tick);
+    if (phases) for (const tick of node.partialPhases.keys()) if (!node.partialLevels.has(tick)) add(tick);
+    // A thin pin per harmonic: a faint stem and a dot at its height.
+    const colour = drawnColour(), dot = theme.scaled(2);
+    for (let x = 0; x < tallest.length; ++x) {
+      if (tallest[x] < 0) continue;
+      const px = b.x + x + 0.5, y = floorY - Math.min(1, Math.max(0, tallest[x])) * h;
+      g.setColour(colour.withAlpha(0.35)); g.drawVerticalLine(b.x + x, y, floorY);
+      g.setColour(colour.withAlpha(0.9)); g.fillEllipse(px - dot, y - dot, dot * 2, dot * 2);
+    }
+  }
+
   drawAt(p) {
     const bar = this.barAt(p.x), value = this.valueAt(p.y);
-    const set = (b, v) => { if (this.canDrawBar(b)) this.proc.setDrawn(b, this.storedValue(b, v)); };
+    const set = (b, v) => {
+      const tick = this.tickAt(b);
+      if (this.canDrawAt(tick)) this.proc.setDrawnAt(tick, this.storedValue(tick, v));
+    };
     if (this.lastBar < 0) set(bar, value);
     else {
       const step = bar >= this.lastBar ? 1 : -1;
@@ -270,12 +431,13 @@ export class HarmonicsView extends Component {
     }
     this.lastBar = bar;
     this.lastValue = value;
+    this.setAnchor(bar);
   }
 
   showMenu(bar) {
     const phases = this.isPhaseView();
     const hasNode = this.proc.selectedDrawnNode() != null;
-    const n = String(bar + 1);
+    const tick = this.tickAt(bar), n = positionText(tick), count = this.harmonicsInView();
     const enabled = (op) => hasNode || (!phases && harmonicOpGenerates(op));
     const entries = [
       [HarmonicOp.ClearAll, phases ? 'Clear All (all phases to 0' + DEG + ')' : 'Clear All'],
@@ -302,6 +464,10 @@ export class HarmonicsView extends Component {
     m.addItem(102, 'Draw Odd Harmonics Only', true, this.oddOnly);
     m.addItem(103, 'Snap Vertical Draw to Quarters', true, this.snapQuarters);
     if (!phases) m.addItem(104, 'Scale Freq Values by Bin Index', true, this.scaleByHarmonic);
+    const grid = new PopupMenu();
+    kGridSteps.forEach((step, i) => grid.addItem(201 + i, stepText(step), true, step === this.gridStep()));
+    m.addSeparator();
+    m.addSubMenu('Grid', grid);
     if (phases) { m.addSeparator(); m.addItem(110, 'Hide Phase Strip'); }
     m.showMenuAsync(new PopupMenuOptions().withTargetComponent(this).withMousePosition(), (r) => {
       if (r === 0) return;
@@ -313,7 +479,8 @@ export class HarmonicsView extends Component {
         case 110: this.setCollapsed(true); break;
         default:
           if (r >= 1 && r <= entries.length)
-            this.proc.applyHarmonicOperation(this.channel, entries[r - 1][0], bar, (Math.random() * 4294967296) >>> 0);
+            this.proc.applyHarmonicOperation(this.channel, entries[r - 1][0], tick, (Math.random() * 4294967296) >>> 0, count);
+          else if (r >= 201 && r < 201 + kGridSteps.length) this.setGridStep(kGridSteps[r - 201]);
       }
       this.repaint();
     });
@@ -325,11 +492,10 @@ export class HarmonicsView extends Component {
     const r = this.proc.latestRender();
     if (r && r.viewHarmonics.length >= r.numFrames * kViewHarmonics && r.viewPhases.length >= r.numFrames * kViewHarmonics) {
       const o = r.frameIndex(this.displayPosition()) * kViewHarmonics;
-      // Drawn levels top out at 1: scale down (keeping the shape) when louder.
-      let peak = 0;
-      for (let h = 0; h < kDrawnHarmonics; ++h) peak = Math.max(peak, r.viewHarmonics[o + h]);
+      // The levels the view shows (relative to the loudest harmonic in the wavetable), so the copy looks the same.
+      const peak = viewPeak(r);
       if (peak > 1.0e-6) {
-        const scale = peak > 1 ? 1 / peak : 1;
+        const scale = 1 / peak;
         levels = new Array(kDrawnHarmonics).fill(0);
         phases = new Array(kDrawnHarmonics).fill(0);
         for (let h = 0; h < kDrawnHarmonics; ++h) {
@@ -353,18 +519,41 @@ export class HarmonicsView extends Component {
 
   mouseMove(e) {
     const overTitle = this.isPhaseView() && this.titleArea.contains(e.getPosition());
-    this.setMouseCursor(overTitle ? MouseCursor.PointingHandCursor : MouseCursor.CrosshairCursor);
-    const overBars = !this.isCollapsed() && this.barsArea.expanded(4, 4).withTrimmedBottom(-10).contains(e.getPosition());
+    const pos = e.getPosition();
+    const overGrid = this.gridMinus.contains(pos) || this.gridChip.contains(pos) || this.gridPlus.contains(pos);
+    this.setMouseCursor(overTitle || overGrid ? MouseCursor.PointingHandCursor : MouseCursor.CrosshairCursor);
+    const overBars = !this.isCollapsed() && this.barsArea.expanded(4, 4).withTrimmedBottom(-10).contains(pos);
     this.setHoverBar(overBars ? this.barAt(e.x) : -1);
+  }
+  mouseWheelMove(e, wheel) {
+    if (this.isCollapsed()) return;
+    // Ctrl + wheel: a finer or coarser grid. Wheel: scroll through the harmonics.
+    if (e.mods.isCtrlDown() || e.mods.isCommandDown()) {
+      this.wheelZoom += wheel.deltaY;
+      if (Math.abs(this.wheelZoom) < 0.2) return;
+      const dir = this.wheelZoom > 0 ? 1 : -1; // up: finer
+      this.wheelZoom = 0;
+      this.stepGrid(dir);
+      return;
+    }
+    this.wheelScroll += (Math.abs(wheel.deltaX) > Math.abs(wheel.deltaY) ? -wheel.deltaX : -wheel.deltaY) * 16;
+    const bars = Math.trunc(this.wheelScroll);
+    this.wheelScroll -= bars;
+    this.scrollBars(bars);
+    if (this.barsArea.expanded(4, 4).contains(e.getPosition())) this.setHoverBar(this.barAt(e.x));
   }
   mouseExit() { if (!this.drawing) this.setHoverBar(-1); }
   mouseDown(e) {
     if (this.isCollapsed()) { this.setCollapsed(false); return; }
-    if (e.mods.isPopupMenu()) { this.showMenu(this.barAt(e.x)); return; }
+    // The grid control: finer, coarser, or pick one.
+    const pos = e.getPosition();
+    if (this.gridMinus.contains(pos) || this.gridPlus.contains(pos)) { this.stepGrid(this.gridMinus.contains(pos) ? 1 : -1); return; }
+    if (this.gridChip.contains(pos)) { this.showGridMenu(); return; }
+    if (e.mods.isPopupMenu()) { this.setAnchor(this.barAt(e.x)); this.showMenu(this.barAt(e.x)); return; }
     if (this.isPhaseView() && this.titleArea.contains(e.getPosition())) { this.setCollapsed(true); return; }
     // No drawn node to draw on: offer to copy these harmonics into a new one, or start an empty one.
     if (!this.proc.selectedDrawnNode()) {
-      if (this.barsArea.expanded(4, 4).contains(e.getPosition())) this.showNewMenu();
+      if (this.barsArea.expanded(4, 4).contains(e.getPosition())) { this.setAnchor(this.barAt(e.x)); this.showNewMenu(); }
       return;
     }
     this.drawing = true;

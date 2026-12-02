@@ -5,7 +5,9 @@ import {
 import { Library, Category } from './library.js';
 import { formatNumber, toText } from './printer.js';
 import { compileProgram, runProgram, fillDrawnRegisters, randomForIndex, RegPhase, RegFrame, RegHarmonic, RegRand } from './compiler.js';
-import { Mode, kDrawnHarmonics, kTableSize } from './types.js';
+import { Mode, kTableSize } from './types.js';
+
+const kFingerprintHarmonics = 64; // harmonics a spectral fingerprint evaluates
 import { clamp, cround, MT19937, Ref, f32 } from './util.js';
 
 export const SweepShape = Object.freeze({ Ramp: 0, Peak: 1, Dip: 2, Rise: 3, Fall: 4 });
@@ -53,9 +55,9 @@ export class MutateOptions {
 let sines = null;
 function sineTable() {
   if (!sines) {
-    sines = new Float64Array(kDrawnHarmonics * kFingerprintSize);
+    sines = new Float64Array(kFingerprintHarmonics * kFingerprintSize);
     const twoPi = 6.28318530717958647692;
-    for (let h = 1; h <= kDrawnHarmonics; ++h)
+    for (let h = 1; h <= kFingerprintHarmonics; ++h)
       for (let i = 0; i < kFingerprintSize; ++i)
         sines[(h - 1) * kFingerprintSize + i] = Math.sin(twoPi * h * i / kFingerprintSize);
   }
@@ -66,7 +68,7 @@ function sineTable() {
 export function fingerprint(root, mode, params, out = null, frames = kFingerprintFrames) {
   frames = Math.max(2, frames);
   const spectral = mode === Mode.Spectral;
-  const n = spectral ? kDrawnHarmonics : kFingerprintSize;
+  const n = spectral ? kFingerprintHarmonics : kFingerprintSize;
   const prog = compileProgram(root, params);
   const regs = new Float64Array(prog.numRegisters * n);
   const tab = sineTable();
@@ -121,7 +123,7 @@ export function previewOf(root, mode, params) { return fingerprint(root, mode, p
 export function harmonicRichness(fp, frames = kFingerprintFrames) {
   if (fp.length < frames * kFingerprintSize) return 0;
   const tab = sineTable();
-  const maxH = Math.min(kDrawnHarmonics, kFingerprintSize / 2 - 1);
+  const maxH = Math.min(kFingerprintHarmonics, kFingerprintSize / 2 - 1);
   let best = 0;
   const mag = new Float64Array(128);
   for (let f = 0; f < frames; ++f) {

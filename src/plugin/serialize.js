@@ -12,6 +12,8 @@ export function treeToData(n) {
   if (n.bypassed) d.b = 1;
   if (n.levels.length) d.lv = n.levels;
   if (n.phases.length) d.ph = n.phases;
+  if (n.partialLevels.size) d.pl = Array.from(n.partialLevels);
+  if (n.partialPhases.size) d.pp = Array.from(n.partialPhases);
   if (n.curve.points.length || n.curve.shape !== 2) d.cv = { s: n.curve.shape, p: n.curve.points.map((p) => [p.x, p.y]) };
   if (n.sample) d.sm = n.sample.serial;
   if (n.children.length) d.c = n.children.map((c) => (c ? treeToData(c) : null));
@@ -27,6 +29,8 @@ export function treeFromData(d, samples) {
   n.bypassed = !!d.b;
   n.levels = d.lv ? Array.from(d.lv) : [];
   n.phases = d.ph ? Array.from(d.ph) : [];
+  n.partialLevels = new Map(d.pl || []);
+  n.partialPhases = new Map(d.pp || []);
   if (d.cv) { n.curve = new Curve(); n.curve.shape = d.cv.s; n.curve.points = d.cv.p.map(([x, y]) => new CurvePoint(x, y)); }
   if (d.sm) n.sample = samples.get(d.sm) || null;
   if (d.c) n.children = d.c.map((c) => (c ? treeFromData(c, samples) : null));

@@ -11,12 +11,12 @@ import { toText, formatNumber } from '../core/printer.js';
 import { Document, ParamSlot, NodeDropAction, dropNodeInDocument } from '../core/document.js';
 import { EditResult, applyInsert, expandBlock, numberToParam } from '../core/edits.js';
 import { Curve, CurvePreset, CurveShape, curvePreset } from '../core/curve.js';
-import { HarmonicChannel, applyHarmonicOp, harmonicOpGenerates } from '../core/harmonicops.js';
+import { HarmonicChannel, applyHarmonicOpToNode, harmonicOpGenerates, setDrawnValueAt, hasDrawnLevels } from '../core/harmonicops.js';
 import * as Layers from '../core/layers.js';
 import { liveVariablesUsed, LiveValues } from '../core/compiler.js';
 import { RenderRequest } from '../core/renderer.js';
 import {
-  Mode, kDefaultFrames, kDrawnHarmonics, kNumParamSlots, kFrameCountChoices, kMaxFrames, clampFrameCount,
+  Mode, kDefaultFrames, kDrawnHarmonics, kHarmonicTicks, kMaxHarmonicTick, kNumParamSlots, kFrameCountChoices, kMaxFrames, clampFrameCount,
 } from '../core/types.js';
 import {
   ImportMode, SampleSource, importSample, importSingleCycles, importModeShortName, isFftMode,
@@ -38,7 +38,41 @@ function niceCeiling(v) {
 }
 
 function drawingsToString(root, channel = 'levels') {
-  return drawnNodes(root).map((n) => (n[channel].length === 0 ? '-' : n[channel].map((v) => v.toFixed(4)).join(','))).join(';');
+  return drawnNodes(root).map((n) => {
+    if (n[channel].length === 0) return '-';
+    // Up to the last nonzero value: the rest of the (mostly empty) kDrawnHarmonics are 0.
+    let end = n[channel].length;
+    while (end > 1 && n[channel][end - 1] === 0) --end;
+    return n[channel].slice(0, end).map((v) => v.toFixed(4)).join(',');
+  }).join(';');
+}
+
+/** Each drawn node's in-between harmonics (levels or phases), in pre-order: "tick:value" joined by ',',
+    nodes by ';', '-' for none. */
+function partialsToString(root, channel = 'partialLevels') {
+  let any = false;
+  const text = drawnNodes(root).map((n) => {
+    if (n[channel].size === 0) return '-';
+    any = true;
+    return [...n[channel]].sort((a, b) => a[0] - b[0]).map(([t, v]) => t + ':' + v.toFixed(4)).join(',');
+  }).join(';');
+  return any ? text : '';
+}
+
+function partialsFromString(root, text, channel = 'partialLevels') {
+  const nodes = drawnNodes(root);
+  const parts = text.split(';').filter((t) => t.length > 0);
+  for (let i = 0; i < nodes.length; ++i) {
+    const m = new Map();
+    if (i < parts.length) {
+      for (const entry of parts[i].split(',')) {
+        const [a, b] = entry.split(':');
+        const tick = parseInt(a, 10), v = Math.fround(Math.min(1, Math.max(0, parseFloat(b) || 0)));
+        if (tick > 0 && tick < kMaxHarmonicTick && tick % kHarmonicTicks !== 0 && v !== 0) m.set(tick, v);
+      }
+    }
+    nodes[i][channel] = m;
+  }
 }
 
 function levelsFromString(text) {
@@ -48,7 +82,9 @@ function levelsFromString(text) {
     const v = parseFloat(values[i]);
     levels.push(Math.fround(Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0))));
   }
-  return levels.some((v) => v !== 0) ? levels : [];
+  if (!levels.some((v) => v !== 0)) return [];
+  while (levels.length < kDrawnHarmonics) levels.push(0); // saved up to the last nonzero value
+  return levels;
 }
 
 function drawingsFromString(root, text, channel = 'levels') {
@@ -60,7 +96,13 @@ function drawingsFromString(root, text, channel = 'levels') {
 
 function appendDrawings(root) {
   let key = '';
-  for (const n of drawnNodes(root)) key += n.levels.join(',') + ',/' + n.phases.join(',') + ',;';
+  for (const n of drawnNodes(root)) {
+    key += n.levels.join(',') + ',/' + n.phases.join(',') + ',/';
+    for (const [t, v] of n.partialLevels) key += t + ':' + v + ',';
+    key += '/';
+    for (const [t, v] of n.partialPhases) key += t + ':' + v + ',';
+    key += ';';
+  }
   key += curvesToString(root) + ';';
   for (const n of sampleNodes(root)) key += 's' + (n.sample ? n.sample.serial : 0) + ';';
   return key;
@@ -142,6 +184,9 @@ export class FD2Processor {
     // UI layout (kept in the browser's storage, like the desktop app's UI settings file).
     this.uiPreviewHeight = -1; this.uiHarmonicsHeight = -1; this.uiPhaseHeight = -1;
     this.uiPhaseCollapsed = false; this.uiCentreTab = 0; this.uiNewLayerStart = 0;
+    // The harmonics and phase strips' grid, shared by both: the step between bars and the first bar's position (both in
+    // 1/kHarmonicTicks of a harmonic), and the harmonic last drawn or clicked, which zooming keeps in place.
+    this.uiHarmonicStep = kHarmonicTicks; this.uiHarmonicStart = kHarmonicTicks; this.uiHarmonicAnchor = kHarmonicTicks;
     this.uiFormulaFolded = false; this.uiFormulaHidden = false; this.uiSynthFolded = false; this.uiKeyboardFolded = false;
     this.uiCurveSnap = false; this.uiCurveGridColumns = 8; this.uiCurveGridRows = 4; this.uiCurveSmooth = 0;
     this.uiEditorWidth = -1; this.uiEditorHeight = -1;
@@ -599,7 +644,12 @@ export class FD2Processor {
   }
 
   setDrawn(harmonicIndex, value) {
-    if (harmonicIndex < 0 || harmonicIndex >= kDrawnHarmonics) return;
+    if (harmonicIndex >= 0 && harmonicIndex < kDrawnHarmonics) this.setDrawnAt((harmonicIndex + 1) * kHarmonicTicks, value);
+  }
+
+  /** Sets the value at a grid position: 1/kHarmonicTicks of a harmonic, so in-between harmonics too. */
+  setDrawnAt(tick, value) {
+    if (tick <= 0 || tick > kMaxHarmonicTick) return;
     value = Math.fround(Math.min(1, Math.max(0, value)));
     if (this.drawTargetId === 0) {
       if (value <= 0 || this.drawChannel === HarmonicChannel.Phases) return;
@@ -608,11 +658,7 @@ export class FD2Processor {
     }
     const n = this.doc.findAnywhere(this.drawTargetId);
     if (!n || !n.isDrawn()) return;
-    const key = this.drawChannel === HarmonicChannel.Phases ? 'phases' : 'levels';
-    const values = n[key].slice();
-    while (values.length < kDrawnHarmonics) values.push(0);
-    values[harmonicIndex] = value;
-    n[key] = values;
+    setDrawnValueAt(n, this.drawChannel, tick, value);
     this.documentChanged();
   }
 
@@ -631,7 +677,9 @@ export class FD2Processor {
     this.documentChanged();
   }
 
-  applyHarmonicOperation(channel, op, bin, seed) {
+  /** `tick`: the clicked grid position (1/kHarmonicTicks of a harmonic); `count`: how many harmonics the
+      whole-spectrum operations fill (the ones the view shows). */
+  applyHarmonicOperation(channel, op, tick, seed, count = kDrawnHarmonics) {
     const phases = channel === HarmonicChannel.Phases;
     this.edit((d) => {
       let n = d.selectedNode();
@@ -641,10 +689,8 @@ export class FD2Processor {
         n = this.addDrawnNode();
         added = true;
       }
-      const key = phases ? 'phases' : 'levels';
-      const result = applyHarmonicOp(n[key], op, channel, bin, seed);
-      if (!result) return EditResult.none(phases ? "The phases didn't change." : "The drawing didn't change.");
-      n[key] = result;
+      if (!applyHarmonicOpToNode(n, op, channel, tick, seed, count))
+        return EditResult.none(phases ? "The phases didn't change." : "The drawing didn't change.");
       if (added) this.fireTip('drawn');
       return EditResult.done(n.id, added ? 'Added drawn node' : phases ? 'Phases updated' : 'Drawing updated');
     });
@@ -665,8 +711,9 @@ export class FD2Processor {
     this.edit((d) => {
       const n = d.selectedNode();
       if (!n || !n.isDrawn()) return EditResult.none('No drawn node selected');
-      if (n.levels.length === 0) return EditResult.none('Nothing drawn');
+      if (!hasDrawnLevels(n)) return EditResult.none('Nothing drawn');
       n.levels = [];
+      n.partialLevels = new Map();
       return EditResult.done(n.id, 'Drawing cleared');
     });
   }
@@ -1118,6 +1165,8 @@ export class FD2Processor {
     t.setProperty('axis3D', d.axis3D);
     t.setProperty('drawings', drawingsToString(d.state.root));
     t.setProperty('phases', drawingsToString(d.state.root, 'phases'));
+    if (partialsToString(d.state.root)) t.setProperty('partials', partialsToString(d.state.root));
+    if (partialsToString(d.state.root, 'partialPhases')) t.setProperty('partialPhases', partialsToString(d.state.root, 'partialPhases'));
     t.setProperty('curves', curvesToString(d.state.root));
     const tables = [];
     const list = sampleIndexList(d.state.root, tables);
@@ -1133,6 +1182,8 @@ export class FD2Processor {
       st.setProperty('formula', toText(sk));
       st.setProperty('drawings', drawingsToString(sk));
       st.setProperty('phases', drawingsToString(sk, 'phases'));
+      if (partialsToString(sk)) st.setProperty('partials', partialsToString(sk));
+      if (partialsToString(sk, 'partialPhases')) st.setProperty('partialPhases', partialsToString(sk, 'partialPhases'));
       st.setProperty('curves', curvesToString(sk));
       const l = sampleIndexList(sk, tables);
       if (l) st.setProperty('samples', l);
@@ -1180,6 +1231,8 @@ export class FD2Processor {
     if (legacyDrawing) setAllDrawings(d.state.root, legacyLevels);
     else drawingsFromString(d.state.root, t.getString('drawings'));
     drawingsFromString(d.state.root, t.getString('phases'), 'phases');
+    partialsFromString(d.state.root, t.getString('partials'));
+    partialsFromString(d.state.root, t.getString('partialPhases'), 'partialPhases');
     for (const n of curveNodes(d.state.root)) n.curve = Curve.full();
     curvesFromString(d.state.root, t.getString('curves'));
     d.state.slots = d.state.slots.map(() => new ParamSlot());
@@ -1199,6 +1252,8 @@ export class FD2Processor {
           if (legacyDrawing) setAllDrawings(sketch.root, legacyLevels);
           else drawingsFromString(sketch.root, child.getString('drawings'));
           drawingsFromString(sketch.root, child.getString('phases'), 'phases');
+          partialsFromString(sketch.root, child.getString('partials'));
+          partialsFromString(sketch.root, child.getString('partialPhases'), 'partialPhases');
           for (const n of curveNodes(sketch.root)) n.curve = Curve.full();
           curvesFromString(sketch.root, child.getString('curves'));
           samplesFromIndexList(sketch.root, child.getString('samples'), tables);
@@ -1311,6 +1366,9 @@ export class FD2Processor {
     this.uiHarmonicsHeight = num('harmonicsHeight', -1);
     this.uiPhaseHeight = num('phaseHeight', -1);
     this.uiPhaseCollapsed = bool('phaseCollapsed', false);
+    this.uiHarmonicStep = lim(num('harmonicStep', kHarmonicTicks), 1, 8 * kHarmonicTicks);
+    this.uiHarmonicStart = lim(num('harmonicStart', kHarmonicTicks), 0, kMaxHarmonicTick);
+    this.uiHarmonicAnchor = lim(num('harmonicAnchor', kHarmonicTicks), 0, kMaxHarmonicTick);
     this.uiCentreTab = lim(num('centreTab', 0), 0, 1);
     this.uiNewLayerStart = lim(num('newLayerStart', 0), 0, 2);
     this.uiFormulaFolded = bool('formulaFolded', false);
@@ -1332,7 +1390,8 @@ export class FD2Processor {
   saveUiSettings() {
     store.set('fd2.ui', JSON.stringify({
       previewHeight: this.uiPreviewHeight, harmonicsHeight: this.uiHarmonicsHeight, phaseHeight: this.uiPhaseHeight,
-      phaseCollapsed: this.uiPhaseCollapsed, centreTab: this.uiCentreTab, newLayerStart: this.uiNewLayerStart,
+      phaseCollapsed: this.uiPhaseCollapsed, harmonicStep: this.uiHarmonicStep, harmonicStart: this.uiHarmonicStart,
+      harmonicAnchor: this.uiHarmonicAnchor, centreTab: this.uiCentreTab, newLayerStart: this.uiNewLayerStart,
       formulaFolded: this.uiFormulaFolded, formulaHidden: this.uiFormulaHidden, synthFolded: this.uiSynthFolded,
       keyboardFolded: this.uiKeyboardFolded, curveSnap: this.uiCurveSnap, curveGridColumns: this.uiCurveGridColumns,
       curveGridRows: this.uiCurveGridRows, curveSmooth: this.uiCurveSmooth, editorWidth: this.uiEditorWidth,

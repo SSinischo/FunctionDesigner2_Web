@@ -226,7 +226,12 @@ export class MutateOverlay extends Component {
     let s = doc.formulaText();
     for (const sk of doc.state.sketches) s += '|' + toText(sk);
     const addDrawings = (tree) => {
-      for (const n of drawnNodes(tree)) s += '|d' + Array.from(n.levels).join(',') + '/' + Array.from(n.phases).join(',');
+      for (const n of drawnNodes(tree)) {
+        s += '|d' + Array.from(n.levels).join(',') + '/' + Array.from(n.phases).join(',');
+        for (const [tick, v] of n.partialLevels) s += '/' + tick + ':' + v;
+        s += '/';
+        for (const [tick, v] of n.partialPhases) s += '/' + tick + ':' + v;
+      }
       s += '|c' + curvesToString(tree);
     };
     if (doc.state.root) addDrawings(doc.state.root);
