@@ -12,23 +12,16 @@ import { InsertItem, describeInsert, deleteNode, toggleBypass, unwrapNode, repla
 import { NodeDropAction, canDropNode } from '../core/document.js';
 import { curveValue } from '../core/curve.js';
 import { kThumbSize } from '../core/types.js';
-import { decodeItem, buildPaletteEntries } from './palette.js';
+import { decodeItem, buildPaletteEntries, encodeNodeDrag, parseNodeDrag } from './palette.js';
 import { TextPrompt } from './parampanel.js';
 import { LayersView } from './layersview.js';
 import { FormulaAutocomplete } from './formulaautocomplete.js';
 
-const nodeDragPrefix = 'node|';
 const textWidth = (f, s) => (s ? Math.ceil(f.getStringWidthFloat(s)) : 0);
 const titleFont = () => theme.font(15, true);
 const subtitleFont = () => theme.font(13);
 const labelFont = () => theme.font(13);
 const chipFont = () => theme.mono(14);
-
-function parseNodeDrag(description) {
-  const s = String(description);
-  if (!s.startsWith(nodeDragPrefix)) return 0;
-  return parseInt(s.slice(nodeDragPrefix.length), 10) || 0;
-}
 
 function chipText(n, spec) {
   switch (n.kind) {
@@ -431,7 +424,7 @@ export class TreeEditor extends Component {
     b = b.withWidth(Math.min(b.w, 360));
     const img = this.createComponentSnapshot(b);
     const d = getDesktop();
-    d.startDragging(nodeDragPrefix + this.mouseDownId, this, img);
+    d.startDragging(encodeNodeDrag(this.mouseDownId), this, img);
     const o = this.getScreenPosition();
     d.drag.offset = new Point(d.mouseX - (o.x + b.x), d.mouseY - (o.y + b.y));
   }
@@ -622,7 +615,7 @@ export class TreeEditor extends Component {
     m.addItem(7, 'Paste over   (Ctrl+V)');
     m.addItem(8, 'Save as block...');
     m.addItem(13, 'Copy to new sketch');
-    m.addItem(18, 'Add layer...');
+    m.addItem(18, 'Add layer');
     if (n.isCurve()) m.addItem(19, 'Edit curve');
     m.addItem(9, 'Mutate...   (Ctrl+M)');
     m.addItem(10, 'Hear selection', true, doc.hearSelection);
@@ -799,7 +792,7 @@ export class TreePanel extends Component {
     this.addChildComponent(this.layersViewport);
     this.layers.onLayerCountChanged = (count) => this.layersTab.setButtonText(count > 0 ? 'Layers ' + count : 'Layers');
     this.tree.onShowLayers = () => this.showTab(1);
-    this.tree.onAddLayerTo = (id) => { this.showTab(1); this.layers.showAddMenu(id); };
+    this.tree.onAddLayerTo = (id) => { this.showTab(1); this.layers.addLayer(id); };
 
     this.suggestions = new Suggestions();
     this.addChildComponent(this.suggestions);

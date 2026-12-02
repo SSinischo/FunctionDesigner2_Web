@@ -3,7 +3,7 @@ import * as theme from './theme.js';
 import { Component, MouseCursor, KeyPress } from './juce/component.js';
 import { Rectangle, Point } from './juce/geometry.js';
 import { Path, PathStrokeType, Justification } from './juce/graphics.js';
-import { TextButton, PopupMenu, PopupMenuOptions, ColourIds as CI } from './juce/widgets.js';
+import { TextButton, PopupMenu, PopupMenuOptions, Viewport, ColourIds as CI } from './juce/widgets.js';
 import { Library, Category } from '../core/library.js';
 import { parseFormula } from '../core/parser.js';
 import { toText } from '../core/printer.js';
@@ -15,18 +15,26 @@ import {
   kNumCurvePresets, curvePresetName, curvePreset, invertCurve, mirrorCurve, paintCurve, curveFromSamples, smoothSamples, smoothCurve,
 } from '../core/curve.js';
 import {
-  BlendMode, kNumBlendModes, blendFunction, blendModeName, blendModeDescription, blendModeOf, isLayer, strengthCurveNode,
+  BlendMode, kNumBlendModes, blendFunction, blendModeName, blendModeDescription, blendModeOf, isLayer, isBlankLayer, strengthCurveNode,
   harmonicWave, describeLayerWave,
 } from '../core/layers.js';
 import { Mode } from '../core/types.js';
 import { Ref } from '../core/util.js';
-import { decodeItem } from './palette.js';
+import { decodeItem, parseNodeDrag } from './palette.js';
 import { TextPrompt } from './parampanel.js';
 
 const kHeaderMin = 210, kHeaderMax = 300, kGap = 8;
 const kAnyHarmonic = 5001;
 const kMaxHarmonicInMenu = 32;
 const kStartEverywhere = 9001, kStartAroundHere = 9002, kStartNowhere = 9003;
+
+/** Sets where new layers' curves start from a menu result (kStartEverywhere...kStartNowhere). */
+function setNewLayerStart(proc, menuResult) {
+  proc.uiNewLayerStart = menuResult - kStartEverywhere;
+  proc.saveUiSettings?.();
+  proc.setStatus(menuResult === kStartEverywhere ? 'New layers: everywhere'
+    : menuResult === kStartAroundHere ? 'New layers: around current frame' : 'New layers: nowhere');
+}
 const jlimit = (lo, hi, v) => Math.min(hi, Math.max(lo, v));
 const roundToInt = (v) => Math.floor(v + 0.5);
 const fixed2 = (v) => v.toFixed(2);
@@ -92,12 +100,13 @@ function smoothLevelName(level) { return ['Off', 'Low', 'Medium', 'High'][level]
 const LaneKind = Object.freeze({ Base: 0, Layer: 1, LooseCurve: 2 });
 const Drag = Object.freeze({ None: 0, Paint: 1, Line: 2, Point: 3, Erase: 4, Ruler: 5, Resize: 6 });
 const DropKind = Object.freeze({ None: 0, InsertLayer: 1, SetWave: 2, WrapWave: 3, SetMode: 4, SetStrength: 5, ConvertToCurve: 6, ReplaceBase: 7, WrapBase: 8 });
-const DragRole = Object.freeze({ None: 0, Wave: 1, Shaper: 2, SpectralAdd: 3, SpectralFilter: 4, LayerBlock: 5, Strength: 6, Curve: 7 });
+// Generic: any other block, or a node dragged from the tree; it can be a layer's source.
+const DragRole = Object.freeze({ None: 0, Wave: 1, Shaper: 2, SpectralAdd: 3, SpectralFilter: 4, LayerBlock: 5, Strength: 6, Curve: 7, Generic: 8 });
 
 function newLane(o) {
   const e = () => new Rectangle();
   const l = {
-    kind: LaneKind.Layer, nodeId: 0, curveId: 0, waveId: 0, mode: BlendMode.Add, muted: false, selected: false, label: '', detail: '',
+    kind: LaneKind.Layer, nodeId: 0, curveId: 0, waveId: 0, mode: BlendMode.Add, muted: false, selected: false, blank: false, label: '', detail: '',
     curve: new Curve(), computed: [], bounds: e(), header: e(), area: e(), modeChip: e(), waveLabel: e(), detailArea: e(), muteButton: e(),
     upButton: e(), downButton: e(), removeButton: e(), actionButton: e(), expandButton: e(), resizeHandle: e(), ...o,
   };
@@ -129,8 +138,8 @@ function classifyDragItem(item, mode) {
           return f.name === 'lowpass' || f.name === 'highpass' || f.name === 'hollow' ? DragRole.SpectralFilter : DragRole.SpectralAdd;
         case Category.Layer:
           if (f.name === 'layer_fm' && mode === Mode.Spectral) return DragRole.None;
-          return blendModeForName(f.name) !== null ? DragRole.LayerBlock : DragRole.None;
-        default: return DragRole.None;
+          return blendModeForName(f.name) !== null ? DragRole.LayerBlock : DragRole.Generic;
+        default: return DragRole.Generic;
       }
     }
     case InsertKind.Variable: {
@@ -139,12 +148,14 @@ function classifyDragItem(item, mode) {
       if (item.name === 'frame') return DragRole.Strength;
       const v = lib.variable(item.name);
       if (v && v.live && item.name !== 'note') return DragRole.Strength;
-      return DragRole.None;
+      return item.name === 'note' ? DragRole.None : DragRole.Generic;
     }
     case InsertKind.Param: return DragRole.Strength;
     case InsertKind.Snippet:
       if (!item.snippet) return DragRole.None;
       return firstEmpty(item.snippet) ? DragRole.Shaper : DragRole.Wave;
+    case InsertKind.Operator:
+    case InsertKind.Number: return DragRole.Generic;
     default: return DragRole.None;
   }
 }
@@ -220,13 +231,18 @@ export class LayersView extends Component {
     this.eraseFrom = 0; this.eraseTo = 0; this.eraseAt = 0;
     this.resizeKey = 0; this.resizeStartHeight = 0;
     this.hoverCurveId = 0; this.hoverPoint = -1; this.hoverResizeKey = 0; this.hoverErase = false; this.hoverFrame = 0;
+    this.hoverSourceId = 0; // the layer whose source button is under the mouse
     this.lastMousePos = new Point(-1, -1); this.deletedPointHere = false;
     this.dropTarget = newDropTarget();
     this.onLayerCountChanged = null;
 
-    this.addButton.setTooltip('Add layer: harmonic, wave, effect, FM, sketch or selection');
+    this.addButton.setTooltip('Add blank layer. Right-click: new layer start');
     this.addButton.setWantsKeyboardFocus(false);
-    this.addButton.onClick = () => this.showAddMenu();
+    this.addButton.allowsRightClick = true; // right-click opens a menu
+    this.addButton.onClick = (mods) => {
+      if (mods?.isPopupMenu()) this.showNewLayerStartMenu();
+      else this.addLayer();
+    };
     this.addAndMakeVisible(this.addButton);
     this.snapButton.setWantsKeyboardFocus(false);
     this.snapButton.onClick = () => this.showSnapMenu();
@@ -310,7 +326,8 @@ export class LayersView extends Component {
         const l = newLane({ kind: LaneKind.Layer, nodeId: id, mode: blendModeOf(n) ?? BlendMode.Add, muted: n.bypassed });
         const wave = n.children.length > 1 ? n.children[1] : null;
         l.waveId = wave ? wave.id : 0;
-        l.label = describeLayerWave(wave, mode);
+        l.blank = isBlankLayer(n);
+        l.label = l.blank ? 'Choose source' : describeLayerWave(wave, mode);
         const c = strengthCurveNode(n);
         if (c) { l.curveId = c.id; l.curve = c.curve.clone(); }
         else if (n.children.length > 2 && n.children[2]) {
@@ -353,6 +370,11 @@ export class LayersView extends Component {
   layerHeaderBounds(layerIndex) {
     let i = 0;
     for (const l of this.lanes) if (l.kind === LaneKind.Layer && i++ === layerIndex) return l.header;
+    return new Rectangle();
+  }
+  layerSourceBounds(layerIndex) {
+    let i = 0;
+    for (const l of this.lanes) if (l.kind === LaneKind.Layer && i++ === layerIndex) return l.waveLabel;
     return new Rectangle();
   }
 
@@ -407,7 +429,7 @@ export class LayersView extends Component {
       const secondRow = row;
       l.modeChip = firstRow.removeFromLeft(theme.scaledInt(l.kind === LaneKind.Layer ? 74 : 52)).reduced(0, 1);
       firstRow.removeFromLeft(6);
-      l.waveLabel = firstRow;
+      l.waveLabel = l.kind === LaneKind.Layer ? firstRow.reduced(0, 1) : firstRow; // a layer's is a button
       l.muteButton = new Rectangle(); l.upButton = new Rectangle(); l.downButton = new Rectangle(); l.removeButton = new Rectangle(); l.expandButton = new Rectangle();
       if (l.kind !== LaneKind.Base) {
         const b = Math.min(theme.scaledInt(18), secondRow.h);
@@ -613,9 +635,29 @@ export class LayersView extends Component {
         drawTriangle(g, l.modeChip.withTrimmedLeft(l.modeChip.w - 16).withTrimmedRight(4), false, colour.withAlpha(0.8 * alpha));
       }
     }
-    g.setFont(theme.font(13.5, true));
-    g.setColour(l.muted ? theme.textFaint : theme.text);
-    g.drawText(l.label, l.waveLabel, Justification.centredLeft, true);
+    // What it plays: a button (a dropdown) for a layer, asking for a source while it is blank.
+    if (loose) {
+      g.setFont(theme.font(13.5, true));
+      g.setColour(theme.text);
+      g.drawText(l.label, l.waveLabel, Justification.centredLeft, true);
+    } else {
+      const chip = l.waveLabel.toFloat();
+      const hot = this.hoverSourceId === l.nodeId;
+      const ink = l.blank ? theme.accent : (l.muted ? theme.textFaint : theme.text);
+      g.setColour(l.blank ? theme.accent.withAlpha(hot ? 0.3 : 0.16) : theme.textDim.withAlpha(hot ? 0.18 : 0.07));
+      theme.fillBox(g, chip, 4);
+      if (l.blank) {
+        g.setColour(theme.accent);
+        strokeDashed(g, theme.boxPath(chip.reduced(0.6), 4), [4, 3], 1.2);
+      } else {
+        g.setColour(hot ? theme.textDim : theme.outline.brighter(0.2));
+        theme.strokeBox(g, chip.reduced(0.5), 4, 1);
+      }
+      g.setFont(theme.font(13.5, true));
+      g.setColour(ink);
+      g.drawText(l.label, l.waveLabel.withTrimmedLeft(6).withTrimmedRight(16), Justification.centredLeft, true);
+      drawTriangle(g, l.waveLabel.withTrimmedLeft(l.waveLabel.w - 16).withTrimmedRight(4), false, l.blank ? theme.accent : theme.textDim);
+    }
     if (!loose) {
       drawSmallButton(g, l.muteButton, l.muted, theme.warning);
       g.setColour(l.muted ? theme.warning : theme.textDim);
@@ -653,12 +695,27 @@ export class LayersView extends Component {
     g.setFont(theme.font(11.5));
     g.setColour(theme.textFaint);
     let detail = l.detail;
-    if (l.curveId !== 0) {
+    if (l.blank) detail = 'or drop a node';
+    else if (l.curveId !== 0) {
       const percent = roundToInt(100 * curveValue(l.curve, this.proc.displayFramePosition()));
       detail = (detail ? detail + '   ' : '') + 'here: ' + percent + '%' + (l.muted ? '   (muted)' : '');
     }
     g.drawText(detail, l.detailArea, Justification.centredLeft, true);
     this.paintCurveArea(g, l, colour.withAlpha(alpha));
+
+    // A blank layer's whole lane takes a dropped source.
+    if (l.blank && this.dropTarget.kind === DropKind.None) {
+      const font = theme.font(12, true);
+      const text = 'Drop source here';
+      const w = Math.min(l.area.w - 8, Math.ceil(font.getStringWidthFloat(text)) + 20);
+      const pill = l.area.withSizeKeepingCentre(w, Math.min(l.area.h - 6, 22)).toFloat();
+      g.setColour(theme.panelRaised.withAlpha(0.9));
+      theme.fillBox(g, pill, 4);
+      g.setColour(theme.accent.withAlpha(0.8));
+      strokeDashed(g, theme.boxPath(pill.reduced(0.5), 4), [4, 3], 1);
+      g.setFont(font);
+      g.drawText(text, pill, Justification.centred, true);
+    }
   }
 
   paintCurveArea(g, l, colour) {
@@ -748,7 +805,7 @@ export class LayersView extends Component {
     const p = e.getPosition();
     if (!p.equals(this.lastMousePos)) { this.lastMousePos = p; this.deletedPointHere = false; }
     const l = this.laneAt(p);
-    let newHoverCurve = 0, newHoverResize = 0, newHoverPoint = -1, newHoverErase = false, newHoverFrame = this.hoverFrame;
+    let newHoverCurve = 0, newHoverResize = 0, newHoverSource = 0, newHoverPoint = -1, newHoverErase = false, newHoverFrame = this.hoverFrame;
     let tip = '';
     let cursor = MouseCursor.NormalCursor;
     const r = this.resizeHandleAt(p);
@@ -766,7 +823,11 @@ export class LayersView extends Component {
           : 'Shift: line. Ctrl: erase. Double-click: add point. Alt: ' + (this.proc.uiCurveSnap ? 'free draw' : 'snap');
       } else if (l.area.contains(p) && l.computed.length) { cursor = H; tip = 'Formula strength. Click to convert to curve.'; }
       else if (l.modeChip.contains(p) && l.kind === LaneKind.Layer) { cursor = H; tip = blendModeName(l.mode) + ': ' + blendModeDescription(l.mode); }
-      else if (l.waveLabel.contains(p) && l.kind === LaneKind.Layer) { cursor = H; tip = 'Source. Double-click to change.'; }
+      else if (l.waveLabel.contains(p) && l.kind === LaneKind.Layer) {
+        cursor = H;
+        newHoverSource = l.nodeId;
+        tip = l.blank ? 'Choose source, or drop a node' : 'Source: click to change, or drop a node';
+      }
       else if (l.muteButton.contains(p)) { cursor = H; tip = 'Mute'; }
       else if (l.upButton.contains(p)) { cursor = H; tip = 'Move earlier'; }
       else if (l.downButton.contains(p)) { cursor = H; tip = 'Move later'; }
@@ -777,7 +838,8 @@ export class LayersView extends Component {
       else if (l.kind === LaneKind.LooseCurve) tip = 'Selected curve';
     }
     if (newHoverCurve !== this.hoverCurveId || newHoverPoint !== this.hoverPoint || newHoverResize !== this.hoverResizeKey
-      || newHoverErase !== this.hoverErase || (newHoverErase && newHoverFrame !== this.hoverFrame)) {
+      || newHoverSource !== this.hoverSourceId || newHoverErase !== this.hoverErase || (newHoverErase && newHoverFrame !== this.hoverFrame)) {
+      this.hoverSourceId = newHoverSource;
       this.hoverCurveId = newHoverCurve; this.hoverPoint = newHoverPoint; this.hoverResizeKey = newHoverResize;
       this.hoverErase = newHoverErase; this.hoverFrame = newHoverFrame;
       this.repaint();
@@ -787,8 +849,8 @@ export class LayersView extends Component {
   }
 
   mouseExit() {
-    if (this.hoverCurveId !== 0 || this.hoverResizeKey !== 0) {
-      this.hoverCurveId = 0; this.hoverPoint = -1; this.hoverResizeKey = 0; this.hoverErase = false;
+    if (this.hoverCurveId !== 0 || this.hoverResizeKey !== 0 || this.hoverSourceId !== 0) {
+      this.hoverCurveId = 0; this.hoverSourceId = 0; this.hoverPoint = -1; this.hoverResizeKey = 0; this.hoverErase = false;
       this.repaint();
     }
   }
@@ -861,7 +923,7 @@ export class LayersView extends Component {
       if (lane.upButton.contains(p)) { proc.moveLayer(lane.nodeId, -1); return; }
       if (lane.downButton.contains(p)) { proc.moveLayer(lane.nodeId, +1); return; }
       if (lane.removeButton.contains(p)) { proc.removeLayer(lane.nodeId); return; }
-      if (lane.waveLabel.contains(p)) { proc.select(lane.waveId !== 0 ? lane.waveId : lane.nodeId); return; }
+      if (lane.waveLabel.contains(p)) { this.showWaveMenu(lane); return; }
       if (!lane.selected) proc.select(lane.nodeId);
     }
     if (lane.kind === LaneKind.Base) {
@@ -1054,9 +1116,7 @@ export class LayersView extends Component {
       c.points.push(new CurvePoint(snap ? this.snapFrame(f) : f, snap ? this.snapValue(v) : v));
       tidyCurve(c);
       this.proc.setCurve(lane.curveId, c, 'Point added');
-      return;
     }
-    if (lane.kind === LaneKind.Layer && lane.waveLabel.contains(p)) this.showWaveMenu(lane);
   }
 
   // ---- menus ----
@@ -1118,42 +1178,56 @@ export class LayersView extends Component {
     return m;
   }
 
-  showAddMenu(targetId = 0) {
-    const sources = [];
-    const m = this.buildSourceMenu(sources, false);
-    m.addSeparator();
+  /** Adds a blank layer ("+ Layer"). With a target, it goes around that node instead of on top of the stack. */
+  addLayer(targetId = 0) {
+    this.proc.addBlankLayer(targetId); // selects it; the lanes are rebuilt before this returns
+    this.revealSelectedLayer();
+  }
+
+  /** Scrolls the viewport holding this view so the selected layer's lane shows. */
+  revealSelectedLayer() {
+    const viewport = this.findParentComponentOfClass(Viewport);
+    if (!viewport) return;
+    const l = this.lanes.find((x) => x.kind === LaneKind.Layer && x.selected);
+    if (!l) return;
+    const top = viewport.getViewPositionY(), height = viewport.getViewHeight();
+    let y = top;
+    if (l.bounds.getBottom() + 4 > y + height) y = l.bounds.getBottom() + 4 - height;
+    if (l.bounds.y < y) y = l.bounds.y;
+    if (y !== top) viewport.setViewPosition(viewport.getViewPositionX(), Math.max(0, y));
+  }
+
+  showNewLayerStartMenu() {
+    const m = new PopupMenu();
     m.addSectionHeader('New layers start');
     const start = this.proc.uiNewLayerStart;
     m.addItem(kStartEverywhere, 'Everywhere', true, start === 0);
     m.addItem(kStartAroundHere, 'Around current frame', true, start === 1);
     m.addItem(kStartNowhere, 'Nowhere', true, start === 2);
-    let options = new PopupMenuOptions();
-    options = targetId === 0 ? options.withTargetComponent(this.addButton) : options.withMousePosition();
-    m.showMenuAsync(options, (r) => {
-      if (r === 0) return;
-      const proc = this.proc;
-      if (r >= 1 && r <= sources.length) { proc.addLayers([sources[r - 1]], targetId); return; }
-      if (r === kStartEverywhere || r === kStartAroundHere || r === kStartNowhere) {
-        proc.uiNewLayerStart = r - kStartEverywhere;
-        proc.saveUiSettings?.();
-        proc.setStatus(r === kStartEverywhere ? 'New layers: everywhere' : r === kStartAroundHere ? 'New layers: around current frame' : 'New layers: nowhere');
-        return;
-      }
-      if (r === kAnyHarmonic) this.promptForHarmonics(this.addButton.getBounds(), targetId, 0);
+    m.showMenuAsync(new PopupMenuOptions().withTargetComponent(this.addButton), (r) => {
+      if (r >= kStartEverywhere && r <= kStartNowhere) setNewLayerStart(this.proc, r);
     });
   }
 
   promptForHarmonics(anchor, targetId, changeLayerId) {
     const changing = changeLayerId !== 0;
-    TextPrompt.show(this, anchor, changing ? 'Change harmonic' : 'Add harmonics',
-      [changing ? 'Harmonic (1-512)' : 'Harmonics (9, 2 5 7, 1-6)'], [''], (v) => {
+    // A blank layer takes several: the first is its source, the rest are new layers on top of it.
+    const layer = changing ? this.proc.document().findAnywhere(changeLayerId) : null;
+    const several = !changing || (layer && isBlankLayer(layer));
+    TextPrompt.show(this, anchor, changing && !several ? 'Change harmonic' : 'Harmonics',
+      [several ? 'Harmonics (9, 2 5 7, 1-6)' : 'Harmonic (1-512)'], [''], (v) => {
         const proc = this.proc;
         const numbers = LayersView.parseHarmonicList(v[0]);
         if (!numbers.length) { proc.setStatus('Invalid harmonic (1-512)'); return; }
         const mode = proc.document().state.mode;
         const layerFor = (h) => ({ mode: BlendMode.Add, wave: harmonicWave(h, mode), label: 'harmonic ' + h });
-        if (changing) { proc.setLayerWave(changeLayerId, layerFor(numbers[0])); return; }
-        proc.addLayers(numbers.map(layerFor), targetId);
+        const layers = numbers.map(layerFor);
+        if (changing) {
+          proc.setLayerWave(changeLayerId, layers.shift());
+          if (layers.length) proc.addLayers(layers, changeLayerId);
+          return;
+        }
+        proc.addLayers(layers, targetId);
       });
   }
 
@@ -1169,7 +1243,7 @@ export class LayersView extends Component {
 
   showWaveMenu(lane) {
     const sources = [];
-    const m = this.buildSourceMenu(sources, true);
+    const m = this.buildSourceMenu(sources, !lane.blank); // a blank layer takes several harmonics
     const id = lane.nodeId, anchor = lane.waveLabel;
     m.showMenuAsync(new PopupMenuOptions().withTargetScreenArea(this.localAreaToGlobal(lane.waveLabel)), (r) => {
       if (r >= 1 && r <= sources.length) this.proc.setLayerWave(id, sources[r - 1]);
@@ -1180,7 +1254,7 @@ export class LayersView extends Component {
   showLaneMenu(lane, frameAtMouse, pointAtMouse) {
     const kShape = 100, kPreset = 200, kInvert = 300, kMirror = 301, kCopy = 302, kPaste = 303, kToAll = 304;
     const kMode = 400, kMute = 600, kEarlier = 601, kLater = 602, kSelect = 603, kRemove = 604, kGiveCurve = 605, kMakeCurve = 606, kTaller = 607;
-    const kSmooth = 700, kRemovePoint = 800, kChangeWave = 10000;
+    const kSmooth = 700, kRemovePoint = 800, kSelectSource = 900, kChangeWave = 10000;
     const hasCurve = lane.curveId !== 0;
     const here = this.proc.frameSliderPosition();
     const m = new PopupMenu();
@@ -1219,13 +1293,20 @@ export class LayersView extends Component {
       for (let i = 0; i < kNumBlendModes; ++i) modes.addItem(kMode + i, blendModeName(i) + '   ' + blendModeDescription(i), true, lane.mode === i);
       m.addSubMenu('Blend mode', modes);
       sources = [];
-      m.addSubMenu('Change source', this.buildSourceMenu(sources, true, kChangeWave));
+      m.addSubMenu('Change source', this.buildSourceMenu(sources, !lane.blank, kChangeWave));
       if (!hasCurve) m.addItem(kMakeCurve, 'Convert to curve');
       m.addItem(kMute, lane.muted ? 'Unmute' : 'Mute');
       m.addItem(kEarlier, 'Apply earlier');
       m.addItem(kLater, 'Apply later');
       m.addItem(kSelect, 'Select in tree');
+      m.addItem(kSelectSource, 'Select source in tree', !lane.blank);
       m.addItem(kTaller, 'Expand lane', true, this.laneHeight(lane) > LayersView.kLaneHeight);
+      const start = new PopupMenu();
+      const startNow = this.proc.uiNewLayerStart;
+      start.addItem(kStartEverywhere, 'Everywhere', true, startNow === 0);
+      start.addItem(kStartAroundHere, 'Around current frame', true, startNow === 1);
+      start.addItem(kStartNowhere, 'Nowhere', true, startNow === 2);
+      m.addSubMenu('New layers start', start);
       m.addSeparator();
       m.addItem(kRemove, 'Remove layer  (Del)');
     } else if (lane.kind === LaneKind.LooseCurve) {
@@ -1265,32 +1346,35 @@ export class LayersView extends Component {
       else if (r === kEarlier) proc.moveLayer(l.nodeId, -1);
       else if (r === kLater) proc.moveLayer(l.nodeId, +1);
       else if (r === kSelect) proc.select(l.nodeId);
+      else if (r === kSelectSource && l.waveId !== 0) proc.select(l.waveId);
+      else if (r >= kStartEverywhere && r <= kStartNowhere) setNewLayerStart(proc, r);
       else if (r === kRemove) proc.removeLayer(l.nodeId);
       else if (r === kGiveCurve) proc.layerTheBase(l.nodeId);
       else if (r === kTaller) this.setLaneHeight(l.heightKey(), this.laneHeight(l) > LayersView.kLaneHeight ? LayersView.kLaneHeight : LayersView.kTallLaneHeight);
     });
   }
 
-  // ---- drag and drop from the palette ----
+  // ---- drag and drop: palette items and tree nodes ----
   isInterestedInDragSource(d) {
+    if (parseNodeDrag(d.description) !== 0) return this.lanes.length > 0;
     const item = decodeItem(d.description);
-    if (!item) return false;
-    const role = classifyDragItem(item, this.proc.document().state.mode);
-    if (role === DragRole.None) return false;
-    if (role === DragRole.Strength) return this.lanes.some((l) => l.kind === LaneKind.Layer);
-    if (role === DragRole.Curve) return this.lanes.some((l) => l.kind === LaneKind.Layer && l.curveId === 0 && l.computed.length);
-    return true;
+    return !!item && classifyDragItem(item, this.proc.document().state.mode) !== DragRole.None;
   }
 
-  resolveDropTarget(item, p) {
+  /** What a drop of a palette item or tree node (a drag description) at p does. */
+  resolveDropTarget(description, p) {
     const t = newDropTarget();
     t.pos = p;
+    // A palette item, or a node dragged from the tree (dropped as a copy).
+    const item = decodeItem(description);
+    const nodeId = item ? 0 : parseNodeDrag(description);
+    const node = nodeId !== 0 ? this.proc.document().findAnywhere(nodeId) : null;
+    if (!item && !node) return t;
     const mode = this.proc.document().state.mode;
-    const role = classifyDragItem(item, mode);
+    const role = item ? classifyDragItem(item, mode) : DragRole.Generic;
     if (role === DragRole.None || !this.lanes.length) return t;
-    const canInsert = role === DragRole.Wave || role === DragRole.Shaper || role === DragRole.SpectralAdd || role === DragRole.SpectralFilter
-      || role === DragRole.LayerBlock;
-    const itemLabel = item.label();
+    const canInsert = role !== DragRole.Curve;
+    const itemLabel = item ? item.label() : shortText(node, 24);
     const stackLanes = this.lanes.filter((l) => l.kind === LaneKind.Base || l.kind === LaneKind.Layer);
     if (!stackLanes.length) return t;
     const insertHint = () => {
@@ -1301,6 +1385,7 @@ export class LayersView extends Component {
         default: return 'Add layer: ' + itemLabel;
       }
     };
+    // 1. Insertion gap between adjacent stack lanes.
     if (canInsert) {
       for (let i = 0; i + 1 < stackLanes.length; ++i) {
         const midY = Math.trunc((stackLanes[i].bounds.getBottom() + stackLanes[i + 1].bounds.y) / 2);
@@ -1314,33 +1399,34 @@ export class LayersView extends Component {
         }
       }
     }
+    // 2. Directly over a lane.
     for (const l of this.lanes) {
       if (!l.bounds.contains(p)) continue;
       if (l.kind === LaneKind.Layer) {
-        if (role === DragRole.Strength) {
-          Object.assign(t, { kind: DropKind.SetStrength, nodeId: l.nodeId, highlight: l.area, hint: 'Drive strength with ' + itemLabel });
+        if (role === DragRole.LayerBlock) {
+          const bm = blendModeForName(item.name) ?? BlendMode.Add;
+          Object.assign(t, { kind: DropKind.SetMode, nodeId: l.nodeId, mode: bm, highlight: l.header, hint: 'Mode: ' + blendModeName(bm) });
           return t;
         }
-        if (role === DragRole.Curve) {
+        // A layer's curve takes what drives its strength; its header (or a whole blank lane) takes its source.
+        const onCurve = l.area.contains(p) && !l.blank;
+        if (onCurve && role === DragRole.Strength) {
+          Object.assign(t, { kind: DropKind.SetStrength, nodeId: l.nodeId, highlight: l.area, hint: 'Strength: ' + itemLabel });
+          return t;
+        }
+        if (onCurve && role === DragRole.Curve) {
           if (l.curveId === 0 && l.computed.length) Object.assign(t, { kind: DropKind.ConvertToCurve, nodeId: l.nodeId, highlight: l.area, hint: 'Convert strength to curve' });
           return t;
         }
-        if (role === DragRole.LayerBlock) {
-          const bm = blendModeForName(item.name) ?? BlendMode.Add;
-          Object.assign(t, { kind: DropKind.SetMode, nodeId: l.nodeId, mode: bm, highlight: l.header, hint: 'Change mode to ' + blendModeName(bm) });
+        if (role === DragRole.Shaper && !l.blank) {
+          Object.assign(t, { kind: DropKind.WrapWave, nodeId: l.waveId, highlight: l.header, hint: 'Wrap source in ' + itemLabel });
           return t;
         }
-        if (role === DragRole.Wave || role === DragRole.SpectralAdd || role === DragRole.SpectralFilter) {
-          Object.assign(t, { kind: DropKind.SetWave, nodeId: l.nodeId, highlight: l.header, hint: 'Replace wave with ' + itemLabel });
-          return t;
-        }
-        if (role === DragRole.Shaper) {
-          const waveNode = l.waveId !== 0 ? this.proc.document().findAnywhere(l.waveId) : null;
-          if (waveNode && waveNode.kind !== NodeKind.Empty) Object.assign(t, { kind: DropKind.WrapWave, nodeId: l.waveId, highlight: l.header, hint: 'Wrap wave in ' + itemLabel });
-          else Object.assign(t, { kind: DropKind.SetWave, nodeId: l.nodeId, highlight: l.header, hint: 'Set wave to ' + itemLabel });
-          return t;
-        }
-      } else if (l.kind === LaneKind.Base) {
+        Object.assign(t, { kind: DropKind.SetWave, nodeId: l.nodeId, highlight: l.blank ? l.bounds : l.header,
+          hint: (l.blank ? 'Source: ' : 'Replace source: ') + itemLabel });
+        return t;
+      }
+      if (l.kind === LaneKind.Base && item) {
         if (role === DragRole.Wave || role === DragRole.SpectralAdd || role === DragRole.SpectralFilter) {
           Object.assign(t, { kind: DropKind.ReplaceBase, nodeId: l.nodeId, highlight: l.bounds, hint: 'Replace base with ' + itemLabel });
           return t;
@@ -1356,6 +1442,7 @@ export class LayersView extends Component {
       }
       return t;
     }
+    // 3. Empty space below the stack lanes: append a new layer on top.
     if (canInsert && p.y > this.rulerArea.getBottom()) {
       const last = stackLanes[stackLanes.length - 1];
       Object.assign(t, { kind: DropKind.InsertLayer, nodeId: last.nodeId, highlight: new Rectangle(last.bounds.x, last.bounds.getBottom() + 2, last.bounds.w, 3), isLine: true, hint: insertHint() });
@@ -1364,8 +1451,7 @@ export class LayersView extends Component {
   }
 
   updateDropTarget(d) {
-    const item = decodeItem(d.description);
-    const next = item ? this.resolveDropTarget(item, d.localPosition) : newDropTarget();
+    const next = this.resolveDropTarget(d.description, d.localPosition);
     const cur = this.dropTarget;
     if (next.kind !== cur.kind || next.nodeId !== cur.nodeId || !next.highlight.equals(cur.highlight) || !next.pos.equals(cur.pos)) {
       this.dropTarget = next;
@@ -1377,29 +1463,34 @@ export class LayersView extends Component {
   itemDragExit() { if (this.dropTarget.kind !== DropKind.None) { this.dropTarget = newDropTarget(); this.repaint(); } }
 
   itemDropped(d) {
-    const item = decodeItem(d.description);
-    const target = item ? this.resolveDropTarget(item, d.localPosition) : newDropTarget();
+    const target = this.resolveDropTarget(d.description, d.localPosition);
     this.dropTarget = newDropTarget();
     this.repaint();
-    if (!item || target.kind === DropKind.None) return;
+    if (target.kind === DropKind.None) return;
     const proc = this.proc;
     const mode = proc.document().state.mode;
-    const role = classifyDragItem(item, mode);
+    const item = decodeItem(d.description);
+    const node = item ? null : proc.document().findAnywhere(parseNodeDrag(d.description));
+    if (!item && !node) return;
+    const role = item ? classifyDragItem(item, mode) : DragRole.Generic;
+    // What a new layer (or a new source) plays: the item, or a copy of the dragged node.
+    const source = item ? makeNewLayerForDrag(item, role, mode) : { mode: BlendMode.Add, wave: cloneTree(node, true), label: shortText(node, 24) };
     switch (target.kind) {
-      case DropKind.InsertLayer: proc.addLayers([makeNewLayerForDrag(item, role, mode)], target.nodeId); break;
+      case DropKind.InsertLayer: proc.addLayers([source], target.nodeId); break;
       case DropKind.SetWave:
-        proc.setLayerWave(target.nodeId, { mode: BlendMode.Add, wave: role === DragRole.Shaper ? instantiateWithDry(item) : item.instantiate(), label: item.label() });
+        if (item) proc.setLayerWave(target.nodeId, { mode: BlendMode.Add, wave: role === DragRole.Shaper ? instantiateWithDry(item) : item.instantiate(), label: item.label() });
+        else proc.setLayerWave(target.nodeId, source);
         break;
-      case DropKind.WrapWave: proc.applyItem(target.nodeId, item, false); break;
+      case DropKind.WrapWave: if (item) proc.applyItem(target.nodeId, item, false); break;
       case DropKind.SetMode: proc.setLayerBlendMode(target.nodeId, target.mode); break;
-      case DropKind.SetStrength: proc.setLayerStrength(target.nodeId, item.instantiate(), item.label()); break;
+      case DropKind.SetStrength: if (item) proc.setLayerStrength(target.nodeId, item.instantiate(), item.label()); break;
       case DropKind.ConvertToCurve: {
         const l = this.lanes.find((x) => x.nodeId === target.nodeId && x.computed.length);
         if (l) proc.makeStrengthACurve(l.nodeId, curveFromSamples(l.computed, CurveShape.Smooth));
         break;
       }
-      case DropKind.ReplaceBase: proc.applyItem(target.nodeId, item, true); break;
-      case DropKind.WrapBase: proc.applyItem(target.nodeId, item, false); break;
+      case DropKind.ReplaceBase: if (item) proc.applyItem(target.nodeId, item, true); break;
+      case DropKind.WrapBase: if (item) proc.applyItem(target.nodeId, item, false); break;
     }
   }
 

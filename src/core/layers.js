@@ -22,6 +22,9 @@ export function blendModeOf(n) {
 }
 export const isLayer = (n) => blendModeOf(n) !== null;
 
+/** A layer whose wave input is still empty: added with "+ Layer", waiting for its source. */
+export const isBlankLayer = (n) => isLayer(n) && (n.children.length < 2 || !n.children[1] || n.children[1].kind === NodeKind.Empty);
+
 export class LayerStack {
   constructor() { this.topId = 0; this.baseId = 0; this.layerIds = []; }
   hasLayers() { return this.layerIds.length > 0; }

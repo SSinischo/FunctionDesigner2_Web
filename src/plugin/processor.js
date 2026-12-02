@@ -815,6 +815,30 @@ export class FD2Processor {
     if (drawnAdded) { this.setStatus('Added drawn-harmonics layer'); this.fireTip('drawn'); }
   }
 
+  /** Adds one blank layer (one undo step), placed as addLayers places them, and selects it. Its wave is
+      empty and it starts muted, so it is silent until its source is chosen (setLayerWave unmutes it). */
+  addBlankLayer(targetId = 0) {
+    const curve = this.newLayerCurve();
+    const changed = this.edit((d) => {
+      // Placed as addLayers places them.
+      let target = targetId;
+      if (target === 0) {
+        const stack = this.currentLayerStack();
+        target = stack.topId !== 0 ? stack.topId : d.state.root.id;
+      }
+      const root = d.treeRootFor(target);
+      if (!root) return EditResult.none('Nothing selected');
+      const r = Layers.wrapInLayer(root, target, Layers.BlendMode.Add, makeEmpty(), curve, 'blank');
+      if (!r.changed) return r;
+      // Muted while blank: an empty wave would play its default (harmonic 2).
+      const layer = findNode(root.v, r.selection);
+      if (layer) layer.bypassed = true;
+      r.message = 'Blank layer added';
+      return r;
+    });
+    if (changed) this.fireTip('layers');
+  }
+
   setLayerBlendMode(layerId, mode) {
     this.editTree(layerId, (root) => Layers.setBlendMode(root, layerId, mode));
     if (mode === Layers.BlendMode.FM && this.doc.state.mode === Mode.Spectral) this.setStatus('FM has no effect in spectral mode');
@@ -824,8 +848,14 @@ export class FD2Processor {
     this.editTree(layerId, (root) => {
       const n = findNode(root.v, layerId);
       if (!n || !Layers.isLayer(n) || n.children.length < 2) return EditResult.none('No layer selected');
+      const wasBlank = Layers.isBlankLayer(n);
       const fresh = wave.wave ? cloneTree(wave.wave, true) : makeEmpty();
       n.children[1] = fresh;
+      // A blank layer starts muted (see addBlankLayer): it sounds once it has a source.
+      if (wasBlank && fresh.kind !== NodeKind.Empty) {
+        n.bypassed = false;
+        return EditResult.done(fresh.isDrawn() ? fresh.id : layerId, 'Layer source: ' + wave.label);
+      }
       return EditResult.done(fresh.isDrawn() ? fresh.id : layerId, 'The layer now plays ' + wave.label + '. Its curve is unchanged.');
     });
   }

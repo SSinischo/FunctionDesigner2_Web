@@ -29,6 +29,15 @@ export function encodeItem(item) {
   return 'item' + sep + item.kind + sep + item.name + sep + item.value.toFixed(10) + sep + (item.snippet ? toText(item.snippet) : '');
 }
 
+/** Drag-and-drop descriptions for a node dragged out of the tree: its id, or 0 if it isn't one. */
+const nodeDragPrefix = 'node|';
+export function encodeNodeDrag(nodeId) { return nodeDragPrefix + nodeId; }
+export function parseNodeDrag(description) {
+  const s = String(description);
+  if (!s.startsWith(nodeDragPrefix)) return 0;
+  return parseInt(s.slice(nodeDragPrefix.length), 10) || 0;
+}
+
 export function decodeItem(description) {
   const parts = String(description).split(sep);
   if (parts.length < 5 || parts[0] !== 'item') return null;
