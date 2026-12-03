@@ -269,3 +269,27 @@ export function renameParamInTree(root, from, to) {
   for (const c of root.children) if (c) count += renameParamInTree(c, from, to);
   return count;
 }
+
+// ---- Copy and paste --------------------------------------------------------------------
+// Copied nodes go to the system clipboard as text, but text loses what a node holds besides its formula
+// (drawn harmonics, curves, samples). So the copied node is kept too, and pasting that same text gives it
+// back whole: a pasted drawn node has its own copy of the drawing.
+let copiedNode = null;
+let copiedText = '';
+
+/** Keeps a copy of the node and returns its text, for the system clipboard. */
+export function copyNodeToClipboard(n) {
+  copiedNode = cloneTree(n, false);
+  copiedText = toText(n);
+  return copiedText;
+}
+
+/** What pasting this text gives: the kept copy (with fresh ids) when the text is what was copied last (or empty,
+    when the system clipboard can't be read), else the text parsed. { node: null, error } if it isn't a formula. */
+export function nodeFromClipboard(text) {
+  const t = String(text ?? '').trim();
+  if (copiedNode && (t === '' || t === copiedText.trim())) return { node: cloneTree(copiedNode, true), error: '' };
+  const parsed = parseFormula(t);
+  if (!parsed.ok()) return { node: null, error: parsed.error };
+  return { node: parsed.root, error: '' };
+}

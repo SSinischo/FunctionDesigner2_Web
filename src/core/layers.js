@@ -1,5 +1,5 @@
 // Port of src/core/Layers.{h,cpp}: layers across the wavetable.
-import { NodeKind, makeVariable, makeEmpty, makeCall, makeOperator, makeNumber, findSlot, findNode, findParentInfo } from './node.js';
+import { NodeKind, makeVariable, makeEmpty, makeCall, makeOperator, makeNumber, findSlot, findNode, findParentInfo, cloneTree } from './node.js';
 import { Mode } from './types.js';
 import { formatNumber, toText } from './printer.js';
 import { EditResult } from './edits.js';
@@ -190,4 +190,23 @@ export function layerTheBase(ref, baseId, strength) {
   const layer = makeLayer(BlendMode.Add, makeEmpty(), slot.v, strength);
   slot.v = layer;
   return EditResult.done(layer.id, 'Base converted to layer');
+}
+
+/** A copy of a layer for the clipboard: its blend mode, source and strength (drawings included), its base left empty. */
+export function copyOfLayer(layer) {
+  const copy = cloneTree(layer, true);
+  if (copy.children.length) copy.children[0] = makeEmpty();
+  return copy;
+}
+
+/** Puts a copy of a layer over `targetId`, which becomes its base (the layer's own base is dropped). Selects it. */
+export function pasteLayer(ref, targetId, layer) {
+  if (!isLayer(layer)) return EditResult.none('Not a layer');
+  const slot = findSlot(ref, targetId);
+  if (!slot) return EditResult.none('Nothing selected');
+  const fresh = cloneTree(layer, true);
+  if (!fresh.children.length) fresh.children.push(makeEmpty());
+  fresh.children[0] = slot.v.kind === NodeKind.Empty ? makeEmpty() : slot.v;
+  slot.v = fresh;
+  return EditResult.done(fresh.id, 'Layer pasted');
 }

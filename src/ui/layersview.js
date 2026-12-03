@@ -8,7 +8,7 @@ import { Library, Category } from '../core/library.js';
 import { parseFormula } from '../core/parser.js';
 import { toText } from '../core/printer.js';
 import { NodeKind, makeEmpty, makeVariable, cloneTree, containsId, firstEmpty, findSlot } from '../core/node.js';
-import { InsertKind, EditResult } from '../core/edits.js';
+import { InsertKind, EditResult, copyNodeToClipboard, nodeFromClipboard } from '../core/edits.js';
 import { compileProgram, runProgram, RegFrame, RegHarmonic } from '../core/compiler.js';
 import {
   Curve, CurveShape, CurvePoint, kNumCurveShapes, curveShapeName, curveShapeDescription, curveValue, tidyCurve, CurvePreset,
@@ -16,16 +16,13 @@ import {
 } from '../core/curve.js';
 import {
   BlendMode, kNumBlendModes, blendFunction, blendModeName, blendModeDescription, blendModeOf, isLayer, isBlankLayer, strengthCurveNode,
-  harmonicWave, describeLayerWave,
+  harmonicWave, describeLayerWave, copyOfLayer,
 } from '../core/layers.js';
 import { Mode } from '../core/types.js';
 import { Ref } from '../core/util.js';
 import { decodeItem, parseNodeDrag } from './palette.js';
-import { TextPrompt } from './parampanel.js';
 
 const kHeaderMin = 210, kHeaderMax = 300, kGap = 8;
-const kAnyHarmonic = 5001;
-const kMaxHarmonicInMenu = 32;
 const kStartEverywhere = 9001, kStartAroundHere = 9002, kStartNowhere = 9003;
 
 /** Sets where new layers' curves start from a menu result (kStartEverywhere...kStartNowhere). */
@@ -183,23 +180,6 @@ export class LayersView extends Component {
   static baseHeight() { return theme.scaledInt(LayersView.kBaseHeight); }
   static defaultLaneHeight() { return Math.max(LayersView.kLaneHeight, theme.scaledInt(LayersView.kLaneHeight)); }
   static clipboard = null;
-
-  static parseHarmonicList(text) {
-    const out = [];
-    const add = (h) => { if (h >= 1 && h <= 512 && out.length < 24) out.push(h); };
-    for (let token of String(text).split(/[ ,;]+/)) {
-      token = token.trim();
-      if (!token) continue;
-      const dash = token.indexOf('-');
-      if (dash > 0) {
-        const a = parseInt(token.substring(0, dash), 10) || 0, b = parseInt(token.substring(dash + 1), 10) || 0;
-        if (a >= 1 && b >= a) for (let h = a; h <= Math.min(b, 512) && out.length < 24; ++h) add(h);
-        continue;
-      }
-      if (/^[0-9]+$/.test(token)) add(parseInt(token, 10));
-    }
-    return out;
-  }
 
   static colourFor(m) {
     switch (m) {
@@ -870,6 +850,19 @@ export class LayersView extends Component {
   }
 
   keyPressed(key) {
+    const selectedLayer = this.lanes.find((l) => l.kind === LaneKind.Layer && l.selected) ?? null;
+    // Copy, cut and paste layers (Ctrl, or Cmd on a Mac).
+    if (key.getModifiers().isCommandDown()) {
+      const code = key.getKeyCode();
+      if (code === 86) { this.pasteLayer(selectedLayer ? selectedLayer.nodeId : 0); return true; }
+      if (code === 67 || code === 88) {
+        if (!selectedLayer) this.proc.setStatus('No layer selected');
+        else if (code === 67) this.copyLayer(selectedLayer.nodeId);
+        else this.cutLayer(selectedLayer.nodeId);
+        return true;
+      }
+      return false;
+    }
     if (key.getKeyCode() !== KeyPress.deleteKey && key.getKeyCode() !== KeyPress.backspaceKey) return false;
     if (this.hoverCurveId !== 0 && this.hoverPoint >= 0) {
       const lane = this.lanes.find((l) => l.curveId === this.hoverCurveId);
@@ -880,10 +873,37 @@ export class LayersView extends Component {
       }
     }
     if (this.deletedPointHere) { this.proc.setStatus('No point'); return true; }
-    const sel = this.lanes.find((l) => l.kind === LaneKind.Layer && l.selected);
-    if (sel) { this.proc.removeLayer(sel.nodeId); return true; }
+    if (selectedLayer) { this.proc.removeLayer(selectedLayer.nodeId); return true; }
     this.proc.setStatus('No layer selected');
     return true;
+  }
+
+  copyLayer(layerId) {
+    const n = this.proc.document().findAnywhere(layerId);
+    if (!n || !isLayer(n)) return;
+    // Without the sound under it: pasted, it goes over whatever it is pasted onto (here or in the tree).
+    const text = copyNodeToClipboard(copyOfLayer(n));
+    try { navigator.clipboard.writeText(text).catch(() => {}); } catch { /* clipboard unavailable: the kept copy still pastes */ }
+    this.proc.setStatus('Layer copied');
+  }
+
+  cutLayer(layerId) {
+    this.copyLayer(layerId);
+    this.proc.removeLayer(layerId);
+    this.proc.setStatus('Layer cut');
+  }
+
+  /** Pastes over targetId (a layer: the pasted one applies right after it), or on top of the stack with 0. */
+  async pasteLayer(targetId) {
+    // An unreadable clipboard (no permission) gives '': the last copy is pasted.
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch { /* fall back to the last copy */ }
+    const { node, error } = nodeFromClipboard(text);
+    if (!node) { this.proc.setStatus('Paste failed: ' + error); return; }
+    // A copied layer keeps its blend mode, source and curve; anything else becomes a new layer playing it.
+    if (isLayer(node)) this.proc.pasteLayer(node, targetId);
+    else this.proc.addLayers([{ mode: BlendMode.Add, wave: node, label: shortText(node) }], targetId);
+    this.revealSelectedLayer();
   }
 
   mouseDown(e) {
@@ -1120,19 +1140,13 @@ export class LayersView extends Component {
   }
 
   // ---- menus ----
-  buildSourceMenu(sources, forChangingWave, idOffset = 0) {
+  buildSourceMenu(sources, idOffset = 0) {
     const doc = this.proc.document();
     const mode = doc.state.mode;
     const spectral = mode === Mode.Spectral;
     const add = (menu, text, bm, wave, label) => { sources.push({ mode: bm, wave, label }); menu.addItem(idOffset + sources.length, text); };
     const m = new PopupMenu();
-    const harmonics = new PopupMenu();
-    for (let h = 1; h <= kMaxHarmonicInMenu; ++h) {
-      add(harmonics, String(h), BlendMode.Add, harmonicWave(h, mode), 'harmonic ' + h);
-      if (h % 8 === 0 && h < kMaxHarmonicInMenu) harmonics.addColumnBreak();
-    }
-    m.addSubMenu('Harmonic', harmonics);
-    m.addItem(kAnyHarmonic, forChangingWave ? 'Other harmonic...' : 'Other harmonics...');
+    // Harmonics are drawn (or typed: right-click the harmonic bars, Enter Harmonics...).
     add(m, 'Drawn harmonics', BlendMode.Add, makeVariable('drawn'), 'drawn harmonics');
     const waves = new PopupMenu();
     if (spectral) {
@@ -1160,13 +1174,6 @@ export class LayersView extends Component {
       add(fx, 'Bitcrush', BlendMode.Blend, formula('crush(dry, 3)'), 'bitcrushed (dry/wet)');
       add(fx, 'Rectify (octave-up feel)', BlendMode.Blend, formula('rectify(dry)'), 'rectified (dry/wet)');
       m.addSubMenu('Effect (dry/wet)', fx);
-      const fm = new PopupMenu();
-      for (const h of [1, 2, 3, 4, 5, 7]) add(fm, 'By harmonic ' + h, BlendMode.FM, harmonicWave(h, mode), 'FM by harmonic ' + h);
-      add(fm, 'Self', BlendMode.FM, makeVariable('dry'), 'self-FM');
-      m.addSubMenu('FM', fm);
-      const ring = new PopupMenu();
-      for (const h of [2, 3, 5, 7]) add(ring, 'By harmonic ' + h, BlendMode.Multiply, harmonicWave(h, mode), 'ring by harmonic ' + h);
-      m.addSubMenu('Multiply (ring)', ring);
     }
     if (doc.state.sketches.length) {
       const sk = new PopupMenu();
@@ -1209,28 +1216,6 @@ export class LayersView extends Component {
     });
   }
 
-  promptForHarmonics(anchor, targetId, changeLayerId) {
-    const changing = changeLayerId !== 0;
-    // A blank layer takes several: the first is its source, the rest are new layers on top of it.
-    const layer = changing ? this.proc.document().findAnywhere(changeLayerId) : null;
-    const several = !changing || (layer && isBlankLayer(layer));
-    TextPrompt.show(this, anchor, changing && !several ? 'Change harmonic' : 'Harmonics',
-      [several ? 'Harmonics (9, 2 5 7, 1-6)' : 'Harmonic (1-512)'], [''], (v) => {
-        const proc = this.proc;
-        const numbers = LayersView.parseHarmonicList(v[0]);
-        if (!numbers.length) { proc.setStatus('Invalid harmonic (1-512)'); return; }
-        const mode = proc.document().state.mode;
-        const layerFor = (h) => ({ mode: BlendMode.Add, wave: harmonicWave(h, mode), label: 'harmonic ' + h });
-        const layers = numbers.map(layerFor);
-        if (changing) {
-          proc.setLayerWave(changeLayerId, layers.shift());
-          if (layers.length) proc.addLayers(layers, changeLayerId);
-          return;
-        }
-        proc.addLayers(layers, targetId);
-      });
-  }
-
   showModeMenu(lane) {
     const m = new PopupMenu();
     m.addSectionHeader('Blend mode');
@@ -1243,24 +1228,24 @@ export class LayersView extends Component {
 
   showWaveMenu(lane) {
     const sources = [];
-    const m = this.buildSourceMenu(sources, !lane.blank); // a blank layer takes several harmonics
-    const id = lane.nodeId, anchor = lane.waveLabel;
+    const m = this.buildSourceMenu(sources);
+    const id = lane.nodeId;
     m.showMenuAsync(new PopupMenuOptions().withTargetScreenArea(this.localAreaToGlobal(lane.waveLabel)), (r) => {
       if (r >= 1 && r <= sources.length) this.proc.setLayerWave(id, sources[r - 1]);
-      else if (r === kAnyHarmonic) this.promptForHarmonics(anchor, 0, id);
     });
   }
 
   showLaneMenu(lane, frameAtMouse, pointAtMouse) {
     const kShape = 100, kPreset = 200, kInvert = 300, kMirror = 301, kCopy = 302, kPaste = 303, kToAll = 304;
     const kMode = 400, kMute = 600, kEarlier = 601, kLater = 602, kSelect = 603, kRemove = 604, kGiveCurve = 605, kMakeCurve = 606, kTaller = 607;
-    const kSmooth = 700, kRemovePoint = 800, kSelectSource = 900, kChangeWave = 10000;
+    const kSmooth = 700, kRemovePoint = 800, kSelectSource = 900, kCopyLayer = 901, kCutLayer = 902, kPasteLayer = 903, kChangeWave = 10000;
     const hasCurve = lane.curveId !== 0;
     const here = this.proc.frameSliderPosition();
     const m = new PopupMenu();
     if (lane.kind === LaneKind.Base) {
       m.addItem(kSelect, 'Select the base');
       m.addItem(kGiveCurve, 'Convert to layer', this.lanes.some((x) => x.kind === LaneKind.Layer));
+      m.addItem(kPasteLayer, 'Paste layer  (Ctrl+V)');
     }
     if (hasCurve) {
       m.addSectionHeader('Curve');
@@ -1293,7 +1278,7 @@ export class LayersView extends Component {
       for (let i = 0; i < kNumBlendModes; ++i) modes.addItem(kMode + i, blendModeName(i) + '   ' + blendModeDescription(i), true, lane.mode === i);
       m.addSubMenu('Blend mode', modes);
       sources = [];
-      m.addSubMenu('Change source', this.buildSourceMenu(sources, !lane.blank, kChangeWave));
+      m.addSubMenu('Change source', this.buildSourceMenu(sources, kChangeWave));
       if (!hasCurve) m.addItem(kMakeCurve, 'Convert to curve');
       m.addItem(kMute, lane.muted ? 'Unmute' : 'Mute');
       m.addItem(kEarlier, 'Apply earlier');
@@ -1308,6 +1293,9 @@ export class LayersView extends Component {
       start.addItem(kStartNowhere, 'Nowhere', true, startNow === 2);
       m.addSubMenu('New layers start', start);
       m.addSeparator();
+      m.addItem(kCopyLayer, 'Copy layer  (Ctrl+C)');
+      m.addItem(kCutLayer, 'Cut layer  (Ctrl+X)');
+      m.addItem(kPasteLayer, 'Paste layer  (Ctrl+V)');
       m.addItem(kRemove, 'Remove layer  (Del)');
     } else if (lane.kind === LaneKind.LooseCurve) {
       m.addSeparator();
@@ -1340,7 +1328,6 @@ export class LayersView extends Component {
         });
       } else if (r >= kMode && r < kMode + kNumBlendModes) proc.setLayerBlendMode(l.nodeId, r - kMode);
       else if (sources && r > kChangeWave && r <= kChangeWave + sources.length) proc.setLayerWave(l.nodeId, sources[r - kChangeWave - 1]);
-      else if (r === kAnyHarmonic) this.promptForHarmonics(l.waveLabel, 0, l.nodeId);
       else if (r === kMakeCurve && l.computed.length) proc.makeStrengthACurve(l.nodeId, curveFromSamples(l.computed, CurveShape.Smooth));
       else if (r === kMute) proc.toggleLayerMute(l.nodeId);
       else if (r === kEarlier) proc.moveLayer(l.nodeId, -1);
@@ -1349,6 +1336,9 @@ export class LayersView extends Component {
       else if (r === kSelectSource && l.waveId !== 0) proc.select(l.waveId);
       else if (r >= kStartEverywhere && r <= kStartNowhere) setNewLayerStart(proc, r);
       else if (r === kRemove) proc.removeLayer(l.nodeId);
+      else if (r === kCopyLayer) this.copyLayer(l.nodeId);
+      else if (r === kCutLayer) this.cutLayer(l.nodeId);
+      else if (r === kPasteLayer) this.pasteLayer(l.nodeId);
       else if (r === kGiveCurve) proc.layerTheBase(l.nodeId);
       else if (r === kTaller) this.setLaneHeight(l.heightKey(), this.laneHeight(l) > LayersView.kLaneHeight ? LayersView.kLaneHeight : LayersView.kTallLaneHeight);
     });

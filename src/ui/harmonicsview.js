@@ -8,6 +8,7 @@ import { gainToDecibels } from '../engine/juce.js';
 import { HarmonicChannel, HarmonicOp, harmonicOpGenerates, drawnValueAt, hasDrawnLevels } from '../core/harmonicops.js';
 import { kDrawnHarmonics, kViewHarmonics, kHarmonicTicks, kMaxHarmonicTick } from '../core/types.js';
 import { roundToInt } from '../plugin/parameters.js';
+import { TextPrompt } from './parampanel.js';
 
 const kBars = 64; // bars across the strip
 /** The grid multipliers on offer, as steps in 1/kHarmonicTicks of a harmonic: 8x down to 1/32x. */
@@ -45,6 +46,41 @@ function drawLegendSwatch(g, row, colour, text) {
 export class HarmonicsView extends Component {
   static kCollapsedHeight = 22;
   static collapsedHeight() { return theme.scaledInt(HarmonicsView.kCollapsedHeight); }
+
+  /** Harmonic numbers typed by the user: "4", "2 5 7", "1-6" (each 1 to kDrawnHarmonics, no repeats). */
+  static parseHarmonicList(text) {
+    const out = [];
+    const add = (h) => { if (h >= 1 && h <= kDrawnHarmonics && !out.includes(h)) out.push(h); };
+    for (let token of String(text).split(/[ ,;]+/)) {
+      token = token.trim();
+      if (!token) continue;
+      // A range: "1-6" is 1, 2, 3, 4, 5 and 6.
+      const dash = token.indexOf('-');
+      if (dash > 0) {
+        const a = parseInt(token.substring(0, dash), 10) || 0, b = parseInt(token.substring(dash + 1), 10) || 0;
+        if (a >= 1 && b >= a) for (let h = a; h <= Math.min(b, kDrawnHarmonics); ++h) add(h);
+        continue;
+      }
+      if (/^[0-9]+$/.test(token)) add(parseInt(token, 10));
+    }
+    return out;
+  }
+
+  /** Drawn levels as the harmonics that sound, in that form: "1-6 9" (in-between harmonics are left out). */
+  static harmonicListText(levels) {
+    // Runs of three or more as ranges: "1-6 9 12".
+    const parts = [];
+    const n = levels.length;
+    for (let h = 0; h < n;) {
+      if (!(levels[h] > 0)) { ++h; continue; }
+      let end = h;
+      while (end + 1 < n && levels[end + 1] > 0) ++end;
+      if (end - h >= 2) parts.push((h + 1) + '-' + (end + 1));
+      else for (let k = h; k <= end; ++k) parts.push(String(k + 1));
+      h = end + 1;
+    }
+    return parts.join(' ');
+  }
 
   constructor(proc, channel = HarmonicChannel.Levels) {
     super('harmonics');
@@ -459,6 +495,7 @@ export class HarmonicsView extends Component {
       m.addItem(i + 1, label, enabled(op));
       if (op === HarmonicOp.ClearLow || op === HarmonicOp.GenerateSaw || op === HarmonicOp.RandomGaps || op === HarmonicOp.OctaveDown) m.addSeparator();
     });
+    if (!phases) { m.addSeparator(); m.addItem(105, 'Enter Harmonics...'); }
     m.addSeparator();
     m.addItem(101, 'Draw Even Harmonics Only', true, this.evenOnly);
     m.addItem(102, 'Draw Odd Harmonics Only', true, this.oddOnly);
@@ -476,12 +513,27 @@ export class HarmonicsView extends Component {
         case 102: this.oddOnly = !this.oddOnly; if (this.oddOnly) this.evenOnly = false; break;
         case 103: this.snapQuarters = !this.snapQuarters; break;
         case 104: this.scaleByHarmonic = !this.scaleByHarmonic; break;
+        case 105: this.promptForHarmonics(); break;
         case 110: this.setCollapsed(true); break;
         default:
           if (r >= 1 && r <= entries.length)
             this.proc.applyHarmonicOperation(this.channel, entries[r - 1][0], tick, (Math.random() * 4294967296) >>> 0, count);
           else if (r >= 201 && r < 201 + kGridSteps.length) this.setGridStep(kGridSteps[r - 201]);
       }
+      this.repaint();
+    });
+  }
+
+  /** "Enter Harmonics...": type the harmonic numbers to sound (full level; every other harmonic off). */
+  promptForHarmonics() {
+    // Starts from the selected drawn node's harmonics, so they can be edited as text.
+    const n = this.proc.selectedDrawnNode();
+    const current = n ? HarmonicsView.harmonicListText(n.levels) : '';
+    const mouse = this.getMouseXYRelative();
+    TextPrompt.show(this, new Rectangle(mouse.x - 4, mouse.y - 4, 8, 8), 'Harmonics', ['Harmonics (9, 2 5 7, 1-6)'], [current], (v) => {
+      const numbers = HarmonicsView.parseHarmonicList(v[0]);
+      if (!numbers.length) { this.proc.setStatus('Invalid harmonics (1-' + kDrawnHarmonics + ')'); return; }
+      this.proc.setDrawnHarmonics(numbers);
       this.repaint();
     });
   }

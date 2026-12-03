@@ -45,6 +45,7 @@ Then open <http://localhost:8123/>.
 | Theme changes apply when the window is reopened | The page reloads at once and keeps the current sound (undo history starts over) |
 | Minimum window size 1100 × 760 | Smaller windows scale the whole UI down to fit |
 | — | Ctrl+S saves and Ctrl+O opens a patch, so the browser's own save-page and open-file shortcuts don't trigger |
+| Paste reads the system clipboard | Paste asks the browser for clipboard access; if it is refused, it pastes the node copied last in the app |
 
 ## Layout
 

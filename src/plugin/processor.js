@@ -707,6 +707,21 @@ export class FD2Processor {
     });
   }
 
+  /** Sets the selected drawn node's levels to these whole harmonics at full level, every other harmonic off
+      (one undo step). With no drawn node selected, adds one with them, as addDrawnNodeWith does. */
+  setDrawnHarmonics(harmonics) {
+    const levels = new Array(kDrawnHarmonics).fill(0);
+    for (const h of harmonics) if (h >= 1 && h <= kDrawnHarmonics) levels[h - 1] = 1;
+    const sel = this.doc.selectedNode();
+    if (!sel || !sel.isDrawn()) { this.addDrawnNodeWith(levels, []); return; }
+    this.edit((d) => {
+      const n = d.selectedNode();
+      n.levels = levels;
+      n.partialLevels = new Map();
+      return EditResult.done(n.id, 'Harmonics set');
+    });
+  }
+
   clearDrawn() {
     this.edit((d) => {
       const n = d.selectedNode();
@@ -835,6 +850,22 @@ export class FD2Processor {
       if (layer) layer.bypassed = true;
       r.message = 'Blank layer added';
       return r;
+    });
+    if (changed) this.fireTip('layers');
+  }
+
+  /** Pastes a copy of a layer (see copyOfLayer; drawings included), placed as addLayers places them, and selects it. */
+  pasteLayer(layer, targetId = 0) {
+    const changed = this.edit((d) => {
+      // Placed as addLayers places them.
+      let target = targetId;
+      if (target === 0) {
+        const stack = this.currentLayerStack();
+        target = stack.topId !== 0 ? stack.topId : d.state.root.id;
+      }
+      const root = d.treeRootFor(target);
+      if (!root) return EditResult.none('Nothing selected');
+      return Layers.pasteLayer(root, target, layer);
     });
     if (changed) this.fireTip('layers');
   }

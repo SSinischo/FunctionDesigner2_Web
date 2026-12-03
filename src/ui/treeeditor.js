@@ -8,7 +8,7 @@ import { Library, isValidIdentifier } from '../core/library.js';
 import { parseFormula } from '../core/parser.js';
 import { formatNumber, toText } from '../core/printer.js';
 import { NodeKind } from '../core/node.js';
-import { InsertItem, describeInsert, deleteNode, toggleBypass, unwrapNode, replaceWithExpression } from '../core/edits.js';
+import { InsertItem, describeInsert, deleteNode, toggleBypass, unwrapNode, replaceWithExpression, copyNodeToClipboard, nodeFromClipboard } from '../core/edits.js';
 import { NodeDropAction, canDropNode } from '../core/document.js';
 import { curveValue } from '../core/curve.js';
 import { kThumbSize } from '../core/types.js';
@@ -520,21 +520,21 @@ export class TreeEditor extends Component {
   }
 
   copySelection() {
+    // The node itself is kept too, so its drawings (drawn harmonics, curves) paste with it.
     const n = this.proc.document().selectedNode();
     if (!n) return;
-    const t = toText(n);
-    try { navigator.clipboard.writeText(t); } catch { /* clipboard unavailable */ }
-    TreeEditor.clipboard = t;
+    const t = copyNodeToClipboard(n);
+    try { navigator.clipboard.writeText(t).catch(() => {}); } catch { /* clipboard unavailable: the kept copy still pastes */ }
     this.proc.setStatus('Copied ' + t);
   }
 
   async pasteOverSelection() {
-    let text = TreeEditor.clipboard || '';
+    // An unreadable clipboard (no permission) gives '': the last copy is pasted.
+    let text = '';
     try { text = await navigator.clipboard.readText(); } catch { /* fall back to the last copy */ }
-    text = text.trim();
-    const parsed = parseFormula(text);
-    if (!parsed.ok()) { this.proc.setStatus('Paste failed: ' + parsed.error); return; }
-    this.proc.applyItem(0, InsertItem.fromSnippet(parsed.root), false);
+    const { node, error } = nodeFromClipboard(text);
+    if (!node) { this.proc.setStatus('Paste failed: ' + error); return; }
+    this.proc.applyItem(0, InsertItem.fromSnippet(node), false);
   }
 
   startInlineEdit(id) {
