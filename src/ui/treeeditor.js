@@ -11,6 +11,7 @@ import { NodeKind } from '../core/node.js';
 import { InsertItem, describeInsert, deleteNode, toggleBypass, unwrapNode, replaceWithExpression, copyNodeToClipboard, nodeFromClipboard } from '../core/edits.js';
 import { NodeDropAction, canDropNode } from '../core/document.js';
 import { curveValue } from '../core/curve.js';
+import { isLayerStrength } from '../core/layers.js';
 import { kThumbSize } from '../core/types.js';
 import { decodeItem, buildPaletteEntries, encodeNodeDrag, parseNodeDrag } from './palette.js';
 import { TextPrompt } from './parampanel.js';
@@ -610,13 +611,18 @@ export class TreeEditor extends Component {
     if (n.children.length) m.addItem(3, 'Unwrap');
     if (isBlock) m.addItem(4, 'Open block   (Ctrl+E)');
     if (n.kind === NodeKind.Number) m.addItem(5, 'Make parameter');
+    if (this.proc.automatableValue(id) != null) m.addItem(20, 'Automate');
     m.addSeparator();
     m.addItem(6, 'Copy formula   (Ctrl+C)');
     m.addItem(7, 'Paste over   (Ctrl+V)');
     m.addItem(8, 'Save as block...');
     m.addItem(13, 'Copy to new sketch');
     m.addItem(18, 'Add layer');
-    if (n.isCurve()) m.addItem(19, 'Edit curve');
+    if (n.isCurve()) {
+      m.addItem(19, 'Edit curve');
+      const p = doc.parentInfoAnywhere(id);
+      if (!isLayerStrength(n, p ? p.parent : null)) m.addItem(21, 'Remove automation');
+    }
     m.addItem(9, 'Mutate...   (Ctrl+M)');
     m.addItem(10, 'Hear selection', true, doc.hearSelection);
     if (expandableRow) m.addItem(11, n.collapsed ? 'Expand' : 'Collapse');
@@ -652,6 +658,8 @@ export class TreeEditor extends Component {
         case 17: proc.deleteSketch(proc.document().treeIndexOf(id)); break;
         case 18: this.onAddLayerTo?.(id); break;
         case 19: proc.select(id); this.onShowLayers?.(); break;
+        case 20: proc.automate(id); this.onShowLayers?.(); break;
+        case 21: proc.removeAutomation(id); break;
       }
     });
   }

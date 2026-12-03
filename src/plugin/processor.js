@@ -10,7 +10,7 @@ import { parseFormula } from '../core/parser.js';
 import { toText, formatNumber } from '../core/printer.js';
 import { Document, ParamSlot, NodeDropAction, dropNodeInDocument } from '../core/document.js';
 import { EditResult, applyInsert, expandBlock, numberToParam } from '../core/edits.js';
-import { Curve, CurvePreset, CurveShape, curvePreset } from '../core/curve.js';
+import { Curve, CurvePreset, CurveShape, curvePreset, curveOutput, curveValueText, withRange, flatCurve, makeCurveRange } from '../core/curve.js';
 import { HarmonicChannel, applyHarmonicOpToNode, harmonicOpGenerates, setDrawnValueAt, hasDrawnLevels } from '../core/harmonicops.js';
 import * as Layers from '../core/layers.js';
 import { liveVariablesUsed, LiveValues } from '../core/compiler.js';
@@ -951,6 +951,60 @@ export class FD2Processor {
     else this.setStatus('Curve updated');
     this.curveEditId = 0;
     this.documentChanged();
+  }
+
+  /** Sets a curve's range (one undo step). The drawn values stay where they are, clamped to the new range. */
+  setCurveRange(curveNodeId, range) {
+    const n = this.doc.findAnywhere(curveNodeId);
+    if (!n || !n.isCurve()) return;
+    const wholeChanged = range.whole !== n.curve.range.whole;
+    const limitsChanged = range.low !== n.curve.range.low || range.high !== n.curve.range.high;
+    const message = limitsChanged
+      ? 'Range ' + curveValueText(range, range.low) + ' to ' + curveValueText(range, range.high)
+      : (range.whole ? 'Whole numbers on' : 'Whole numbers off');
+    this.setCurve(curveNodeId, withRange(n.curve, range), wholeChanged || limitsChanged ? message : '');
+  }
+
+  // ---- Automation (see core/layers.js): a curve in an input, drawn in the Layers view ----
+  /** The value automating this node would start from: a number's, a parameter's, or an empty input's numeric default. */
+  automatableValue(id) {
+    const n = this.doc.findAnywhere(id);
+    if (!n) return null;
+    if (n.kind === NodeKind.Param) {
+      const slot = this.doc.slotIndex(n.name);
+      return slot >= 0 ? this.parameterValue(slot) : null;
+    }
+    return this.draggableNumber(id);
+  }
+
+  /** Replaces a number, parameter or empty number input with a curve held at its value (one undo step) and
+      selects it. The range holds the value with room either side (a parameter's own range); inputs that count
+      (cycles, steps, bits) get whole numbers. */
+  automate(id) {
+    const value = this.automatableValue(id);
+    const n = this.doc.findAnywhere(id);
+    if (value == null || !n) { this.setStatus('Select a number first'); return; }
+
+    const p = this.doc.parentInfoAnywhere(id);
+    const spec = p ? Library.instance().argSpecFor(p.parent, p.index) : null;
+    const whole = !!spec && Layers.inputWantsWholeNumbers(spec.name);
+
+    let range = Layers.automationRange(value, whole);
+    if (n.kind === NodeKind.Param) {
+      // A parameter's automation spans its knob's range.
+      const s = this.doc.state.slots[this.doc.slotIndex(n.name)];
+      range = makeCurveRange(s.minValue, s.maxValue, whole) || range;
+    }
+
+    this.editTree(id, (root) => Layers.automateNode(root, id, flatCurve(value, range)));
+  }
+
+  /** Puts a number back in an automation curve's place: its value at the current frame (one undo step). */
+  removeAutomation(curveNodeId) {
+    const n = this.doc.findAnywhere(curveNodeId);
+    if (!n || !n.isCurve()) return;
+    const value = curveOutput(n.curve, this.displayFramePosition());
+    this.editTree(curveNodeId, (root) => Layers.removeAutomation(root, curveNodeId, value));
   }
 
   /** The value a drag on this node starts from, or null. */

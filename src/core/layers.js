@@ -1,5 +1,6 @@
 // Port of src/core/Layers.{h,cpp}: layers across the wavetable.
-import { NodeKind, makeVariable, makeEmpty, makeCall, makeOperator, makeNumber, findSlot, findNode, findParentInfo, cloneTree } from './node.js';
+import { NodeKind, makeVariable, makeEmpty, makeCall, makeOperator, makeNumber, findSlot, findNode, findParentInfo, cloneTree, visitTree } from './node.js';
+import { CurveRange, makeCurveRange } from './curve.js';
 import { Mode } from './types.js';
 import { formatNumber, toText } from './printer.js';
 import { EditResult } from './edits.js';
@@ -99,6 +100,67 @@ export function makeCurveNode(curve) {
   const n = makeVariable('curve');
   n.curve = curve.clone();
   return n;
+}
+
+// ---- Automation -----------------------------------------------------------------------
+// A curve node that drives an input other than a layer's strength automates that input across the
+// wavetable: sine(phase, curve) with the curve's range set to 1..4 plays 1 to 4 cycles, following the
+// drawing. The Layers view shows each one as an automation lane, below the layers.
+export function isLayerStrength(curveNode, parent) {
+  return !!parent && isLayer(parent) && parent.children.length > 2 && parent.children[2] === curveNode;
+}
+
+/** The tree's automation curves (curve nodes that aren't a layer's strength), in pre-order. */
+export function automationCurves(root) {
+  const out = [];
+  visitTree(root, (n, parent) => { if (n.isCurve() && !isLayerStrength(n, parent)) out.push(n); });
+  return out;
+}
+
+/** Inputs that count something (cycles, steps, bits...): their automation plays whole numbers. */
+export function inputWantsWholeNumbers(inputName) {
+  return inputName === 'cycles' || inputName === 'count' || inputName === 'bits';
+}
+
+/** The nearest of 1, 2, 5, 10, 20, 50... at or above v. */
+function niceCeiling(v) {
+  if (v <= 0) return 1;
+  const magnitude = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const step of [1, 2, 5, 10]) if (v <= step * magnitude * (1 + 1.0e-9)) return step * magnitude;
+  return 10 * magnitude;
+}
+
+/** A range for automating an input that holds `value`: it holds the value with room either side. */
+export function automationRange(value, whole) {
+  if (!Number.isFinite(value)) value = 0;
+  let lo = 0, hi = 1;
+  if (whole) {
+    // Counts: from 1 (or the value, if it is lower) up to at least 8.
+    lo = Math.min(1, Math.floor(value));
+    hi = Math.max(lo + 7, 8, niceCeiling(value * 2));
+  }
+  else if (value > 1) { lo = 0; hi = niceCeiling(value * 2); }
+  else if (value < 0 && value >= -1) { lo = -1; hi = 1; }
+  else if (value < -1) { hi = niceCeiling(-value * 2); lo = -hi; }
+  return makeCurveRange(lo, hi, whole) || new CurveRange();
+}
+
+/** Replaces the node with a curve node (automating that input). Selects the curve. */
+export function automateNode(ref, targetId, curve) {
+  const slot = findSlot(ref, targetId);
+  if (!slot) return EditResult.none();
+  const n = makeCurveNode(curve);
+  slot.v = n;
+  return EditResult.done(n.id, 'Automated');
+}
+
+/** Puts a number back in an automation curve's place. Selects the number. */
+export function removeAutomation(ref, curveId, value) {
+  const slot = findSlot(ref, curveId);
+  if (!slot || !slot.v.isCurve()) return EditResult.none();
+  const n = makeNumber(Number.isFinite(value) ? cround(value * 1000) / 1000 : 0);
+  slot.v = n;
+  return EditResult.done(n.id, 'Automation removed');
 }
 
 export function makeLayer(mode, base, wave, strength) {

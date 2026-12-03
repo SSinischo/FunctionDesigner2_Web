@@ -10,7 +10,7 @@ import { NodeKind } from '../core/node.js';
 import { toText } from '../core/printer.js';
 import { toggleBypass, unwrapNode } from '../core/edits.js';
 import { blendModeOf, blendModeName, BlendMode } from '../core/layers.js';
-import { curveValue, curveShapeName } from '../core/curve.js';
+import { curveOutput, curveValueText, curveShapeName } from '../core/curve.js';
 import { Mode, kTableSize } from '../core/types.js';
 import { ImportMode, importModeName, isFftMode } from '../core/sample.js';
 import { importMenuChoices, fixedSizeFromText } from './importoverlay.js';
@@ -122,9 +122,13 @@ export class Inspector extends Component {
       if (n.kind === NodeKind.Variable && n.name === 'phase' && doc.state.mode === Mode.Spectral)
         add("\nSpectral: 'phase' spans 0-1 across harmonics.\n", theme.font(12.5), theme.warning);
       if (n.isCurve()) {
-        const here = curveValue(n.curve, this.proc.displayFramePosition());
-        add('\nCurrent frame: ' + here.toFixed(2) + '   (' + n.curve.points.length + ' points, ' + curveShapeName(n.curve.shape).toLowerCase() + ')\n',
+        const range = n.curve.range;
+        const here = curveOutput(n.curve, this.proc.displayFramePosition());
+        add('\nCurrent frame: ' + curveValueText(range, here) + '   (' + n.curve.points.length + ' points, ' + curveShapeName(n.curve.shape).toLowerCase() + ')\n',
           theme.font(12.5), theme.textDim);
+        if (!range.isDefault())
+          add('Range: ' + curveValueText(range, range.low) + ' to ' + curveValueText(range, range.high) + (range.whole ? ', whole numbers' : '') + '\n',
+            theme.font(12.5), theme.textDim);
       }
       if (n.kind === NodeKind.Variable && n.name === 'dry') {
         let inWave = false;

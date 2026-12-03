@@ -6,21 +6,23 @@ import { Path, PathStrokeType, Justification } from './juce/graphics.js';
 import { TextButton, PopupMenu, PopupMenuOptions, Viewport, ColourIds as CI } from './juce/widgets.js';
 import { Library, Category } from '../core/library.js';
 import { parseFormula } from '../core/parser.js';
-import { toText } from '../core/printer.js';
+import { toText, formatNumber } from '../core/printer.js';
 import { NodeKind, makeEmpty, makeVariable, cloneTree, containsId, firstEmpty, findSlot } from '../core/node.js';
 import { InsertKind, EditResult, copyNodeToClipboard, nodeFromClipboard } from '../core/edits.js';
 import { compileProgram, runProgram, RegFrame, RegHarmonic } from '../core/compiler.js';
 import {
   Curve, CurveShape, CurvePoint, kNumCurveShapes, curveShapeName, curveShapeDescription, curveValue, tidyCurve, CurvePreset,
   kNumCurvePresets, curvePresetName, curvePreset, invertCurve, mirrorCurve, paintCurve, curveFromSamples, smoothSamples, smoothCurve,
+  curveOutput, curveValueText, makeCurveRange,
 } from '../core/curve.js';
 import {
   BlendMode, kNumBlendModes, blendFunction, blendModeName, blendModeDescription, blendModeOf, isLayer, isBlankLayer, strengthCurveNode,
-  harmonicWave, describeLayerWave, copyOfLayer,
+  harmonicWave, describeLayerWave, copyOfLayer, automationCurves,
 } from '../core/layers.js';
 import { Mode } from '../core/types.js';
 import { Ref } from '../core/util.js';
 import { decodeItem, parseNodeDrag } from './palette.js';
+import { TextPrompt } from './parampanel.js';
 
 const kHeaderMin = 210, kHeaderMax = 300, kGap = 8;
 const kStartEverywhere = 9001, kStartAroundHere = 9002, kStartNowhere = 9003;
@@ -94,7 +96,7 @@ function strokeDashed(g, path, dashes, thickness) {
 
 function smoothLevelName(level) { return ['Off', 'Low', 'Medium', 'High'][level] ?? 'Off'; }
 
-const LaneKind = Object.freeze({ Base: 0, Layer: 1, LooseCurve: 2 });
+const LaneKind = Object.freeze({ Base: 0, Layer: 1, Automation: 2 });
 const Drag = Object.freeze({ None: 0, Paint: 1, Line: 2, Point: 3, Erase: 4, Ruler: 5, Resize: 6 });
 const DropKind = Object.freeze({ None: 0, InsertLayer: 1, SetWave: 2, WrapWave: 3, SetMode: 4, SetStrength: 5, ConvertToCurve: 6, ReplaceBase: 7, WrapBase: 8 });
 // Generic: any other block, or a node dragged from the tree; it can be a layer's source.
@@ -104,10 +106,13 @@ function newLane(o) {
   const e = () => new Rectangle();
   const l = {
     kind: LaneKind.Layer, nodeId: 0, curveId: 0, waveId: 0, mode: BlendMode.Add, muted: false, selected: false, blank: false, label: '', detail: '',
+    removable: false, // an automation lane whose curve can be turned back into a number
     curve: new Curve(), computed: [], bounds: e(), header: e(), area: e(), modeChip: e(), waveLabel: e(), detailArea: e(), muteButton: e(),
-    upButton: e(), downButton: e(), removeButton: e(), actionButton: e(), expandButton: e(), resizeHandle: e(), ...o,
+    upButton: e(), downButton: e(), removeButton: e(), actionButton: e(), expandButton: e(), resizeHandle: e(),
+    highLabel: e(), lowLabel: e(), // the range's limits, at the left of the curve (click to edit)
+    ...o,
   };
-  l.heightKey = () => (l.kind === LaneKind.Layer ? l.nodeId : (l.kind === LaneKind.LooseCurve ? l.curveId : 0));
+  l.heightKey = () => (l.kind === LaneKind.Layer ? l.nodeId : (l.kind === LaneKind.Automation ? l.curveId : 0));
   return l;
 }
 
@@ -212,7 +217,9 @@ export class LayersView extends Component {
     this.resizeKey = 0; this.resizeStartHeight = 0;
     this.hoverCurveId = 0; this.hoverPoint = -1; this.hoverResizeKey = 0; this.hoverErase = false; this.hoverFrame = 0;
     this.hoverSourceId = 0; // the layer whose source button is under the mouse
+    this.hoverLimit = false; // over a range limit (they light up)
     this.lastMousePos = new Point(-1, -1); this.deletedPointHere = false;
+    this.readoutPos = new Point(); this.readoutHeight = 0; // the value under the mouse while a curve is drawn
     this.dropTarget = newDropTarget();
     this.onLayerCountChanged = null;
 
@@ -319,17 +326,22 @@ export class LayersView extends Component {
         l.selected = containsId(n, selected) && !(base && containsId(base, selected));
         this.lanes.push(l);
       }
-      const sel = doc.selectedNode();
-      if (sel && sel.isCurve() && !this.lanes.some((l) => l.curveId === sel.id)) {
-        const c = newLane({ kind: LaneKind.LooseCurve, nodeId: sel.id, curveId: sel.id, curve: sel.curve.clone(), selected: true, label: 'curve' });
-        const pi = doc.parentInfoAnywhere(sel.id);
+      // Automation: every curve that drives an input other than a layer's strength (e.g. sine's cycles), below
+      // the layers. A selected curve that is the strength of a layer in another stack gets a lane too.
+      const addAutomationLane = (curveNode, removable) => {
+        const c = newLane({ kind: LaneKind.Automation, nodeId: curveNode.id, curveId: curveNode.id, curve: curveNode.curve.clone(),
+          selected: curveNode.id === selected, removable });
+        const pi = doc.parentInfoAnywhere(curveNode.id);
         if (pi) {
           const spec = lib.argSpecFor(pi.parent, pi.index);
-          c.detail = 'drives ' + lib.displayName(pi.parent) + (spec ? ' > ' + spec.name : '');
-        } else c.detail = 'the whole formula';
-        this.lanes[0].selected = false;
+          c.label = lib.displayName(pi.parent) + (spec ? ' › ' + spec.name : '');
+        } else c.label = 'formula';
+        if (c.selected) this.lanes[0].selected = false; // the curve's own lane shows the selection
         this.lanes.push(c);
-      }
+      };
+      for (const c of automationCurves(root)) addAutomationLane(c, true);
+      const sel = doc.selectedNode();
+      if (sel && sel.isCurve() && !this.lanes.some((l) => l.curveId === sel.id)) addAutomationLane(sel, false);
       const count = stack.layerIds.length;
       if (count !== this.lastLayerCount) { this.lastLayerCount = count; this.onLayerCountChanged?.(count); }
     }
@@ -357,6 +369,21 @@ export class LayersView extends Component {
     for (const l of this.lanes) if (l.kind === LaneKind.Layer && i++ === layerIndex) return l.waveLabel;
     return new Rectangle();
   }
+  /** Where the n-th automation lane's curve is drawn, in this component; empty if there is none. For tests. */
+  automationCurveArea(index) {
+    let i = 0;
+    for (const l of this.lanes) if (l.kind === LaneKind.Automation && i++ === index) return l.area;
+    return new Rectangle();
+  }
+  /** Where the n-th automation lane's range limit (top or bottom) is drawn, in this component. For tests. */
+  automationLimitBounds(index, high) {
+    let i = 0;
+    for (const l of this.lanes) if (l.kind === LaneKind.Automation && i++ === index) return high ? l.highLabel : l.lowLabel;
+    return new Rectangle();
+  }
+
+  /** Whether a lane shows its range's limits (automation, or a strength with a range of its own). */
+  static showsLimits(l) { return l.curveId !== 0 && (l.kind === LaneKind.Automation || !l.curve.range.isDefault()); }
 
   laneHeight(l) {
     if (l.kind === LaneKind.Base) return LayersView.baseHeight();
@@ -413,6 +440,10 @@ export class LayersView extends Component {
       l.muteButton = new Rectangle(); l.upButton = new Rectangle(); l.downButton = new Rectangle(); l.removeButton = new Rectangle(); l.expandButton = new Rectangle();
       if (l.kind !== LaneKind.Base) {
         const b = Math.min(theme.scaledInt(18), secondRow.h);
+        if (l.kind === LaneKind.Automation && l.removable) {
+          l.removeButton = secondRow.removeFromRight(b).withSizeKeepingCentre(b, b);
+          secondRow.removeFromRight(4);
+        }
         if (l.kind === LaneKind.Layer) {
           l.removeButton = secondRow.removeFromRight(b).withSizeKeepingCentre(b, b);
           secondRow.removeFromRight(4);
@@ -427,6 +458,19 @@ export class LayersView extends Component {
         secondRow.removeFromRight(6);
       }
       l.detailArea = l.kind === LaneKind.Base ? new Rectangle() : secondRow;
+      // The range's limits, at the top and bottom left of the curve.
+      l.highLabel = new Rectangle(); l.lowLabel = new Rectangle();
+      if (LayersView.showsLimits(l)) {
+        const font = theme.font(10.5, true);
+        const limitBox = (value, top) => {
+          const text = curveValueText(l.curve.range, value);
+          const w = Math.ceil(font.getStringWidthFloat(text)) + 10;
+          const lh = theme.scaledInt(14);
+          return new Rectangle(l.area.x + 3, top ? l.area.y + 2 : l.area.getBottom() - 2 - lh, Math.min(w, Math.trunc(l.area.w / 3)), lh);
+        };
+        l.highLabel = limitBox(l.curve.range.high, true);
+        l.lowLabel = limitBox(l.curve.range.low, false);
+      }
       l.actionButton = new Rectangle();
       if (l.kind === LaneKind.Base && hasLayers) {
         const w = Math.min(theme.scaledInt(170), l.area.w);
@@ -440,15 +484,24 @@ export class LayersView extends Component {
   xToFrame(lane, x) { return jlimit(0, 1, (x - lane.area.x) / Math.max(1, lane.area.w - 1)); }
   yToValue(lane, y) {
     const top = lane.area.y + 3, bottom = lane.area.getBottom() - 3;
-    const v = jlimit(0, 1, (bottom - y) / Math.max(1, bottom - top));
-    return v < 0.03 ? 0 : (v > 0.97 ? 1 : v);
+    let v = jlimit(0, 1, (bottom - y) / Math.max(1, bottom - top));
+    v = v < 0.03 ? 0 : (v > 0.97 ? 1 : v);
+    // Whole numbers: the nearest whole number's height.
+    const range = lane.curve.range;
+    return range.whole ? Math.fround(range.heightOf(range.valueAt(v))) : v;
   }
   laneAt(p) { return this.lanes.find((l) => l.bounds.contains(p)) || null; }
   resizeHandleAt(p) { return this.lanes.find((l) => l.heightKey() !== 0 && l.resizeHandle.contains(p)) || null; }
 
   snapActive(mods) { return this.proc.uiCurveSnap !== mods.isAltDown(); }
   snapFrame(frame) { const columns = Math.max(1, this.proc.uiCurveGridColumns); return jlimit(0, 1, Math.round(frame * columns) / columns); }
-  snapValue(value) { const rows = Math.max(1, this.proc.uiCurveGridRows); return jlimit(0, 1, Math.round(value * rows) / rows); }
+  snapValue(lane, value) {
+    // A whole-numbers curve snaps to whole numbers, whatever the grid's steps.
+    const range = lane.curve.range;
+    if (range.whole) return Math.fround(range.heightOf(range.valueAt(value)));
+    const rows = Math.max(1, this.proc.uiCurveGridRows);
+    return jlimit(0, 1, Math.round(value * rows) / rows);
+  }
 
   updateSnapButton() {
     const p = this.proc, on = p.uiCurveSnap;
@@ -592,7 +645,7 @@ export class LayersView extends Component {
   }
 
   paintLane(g, l) {
-    const loose = l.kind === LaneKind.LooseCurve;
+    const loose = l.kind === LaneKind.Automation;
     const colour = loose ? theme.forCategory(Category.Layer) : LayersView.colourFor(l.mode);
     const alpha = l.muted ? 0.45 : 1;
     const b = l.bounds.toFloat();
@@ -609,7 +662,7 @@ export class LayersView extends Component {
       theme.strokeBox(g, chip.reduced(0.5), 4, 1);
       g.setColour(colour.brighter(0.3).withAlpha(alpha));
       g.setFont(theme.font(12, true));
-      if (loose) g.drawText('CURVE', l.modeChip, Justification.centred, false);
+      if (loose) g.drawText('AUTO', l.modeChip, Justification.centred, false);
       else {
         g.drawText(blendModeName(l.mode), l.modeChip.withTrimmedRight(12), Justification.centred, false);
         drawTriangle(g, l.modeChip.withTrimmedLeft(l.modeChip.w - 16).withTrimmedRight(4), false, colour.withAlpha(0.8 * alpha));
@@ -638,6 +691,10 @@ export class LayersView extends Component {
       g.drawText(l.label, l.waveLabel.withTrimmedLeft(6).withTrimmedRight(16), Justification.centredLeft, true);
       drawTriangle(g, l.waveLabel.withTrimmedLeft(l.waveLabel.w - 16).withTrimmedRight(4), false, l.blank ? theme.accent : theme.textDim);
     }
+    if (loose && !l.removeButton.isEmpty()) {
+      drawSmallButton(g, l.removeButton, false, theme.danger);
+      drawCross(g, l.removeButton, theme.textDim);
+    }
     if (!loose) {
       drawSmallButton(g, l.muteButton, l.muted, theme.warning);
       g.setColour(l.muted ? theme.warning : theme.textDim);
@@ -665,7 +722,7 @@ export class LayersView extends Component {
         const v = i / steps;
         const y = bottom - v * (bottom - top);
         if (y < l.bounds.y + LayersView.kLaneHeight - 4) continue;
-        g.drawText(roundToInt(v * 100) + '%', new Rectangle(column.x, y - 6, column.w, 12), Justification.centredRight, false);
+        g.drawText(curveValueText(l.curve.range, l.curve.range.valueAt(v)), new Rectangle(column.x, y - 6, column.w, 12), Justification.centredRight, false);
       }
     }
     if (l.heightKey() !== 0 && l.heightKey() === this.hoverResizeKey) {
@@ -677,8 +734,8 @@ export class LayersView extends Component {
     let detail = l.detail;
     if (l.blank) detail = 'or drop a node';
     else if (l.curveId !== 0) {
-      const percent = roundToInt(100 * curveValue(l.curve, this.proc.displayFramePosition()));
-      detail = (detail ? detail + '   ' : '') + 'here: ' + percent + '%' + (l.muted ? '   (muted)' : '');
+      const here = curveValueText(l.curve.range, curveOutput(l.curve, this.proc.displayFramePosition()));
+      detail = (detail ? detail + '   ' : '') + 'here: ' + here + (l.muted ? '   (muted)' : '');
     }
     g.drawText(detail, l.detailArea, Justification.centredLeft, true);
     this.paintCurveArea(g, l, colour.withAlpha(alpha));
@@ -705,7 +762,10 @@ export class LayersView extends Component {
     const top = a.y + 3, bottom = a.getBottom() - 3;
     const yFor = (v) => bottom - v * (bottom - top);
     const p = this.proc;
+    const range = l.curve.range;
+    const wholeSteps = range.whole ? Math.round(range.high - range.low) : 0;
     if (p.uiCurveSnap) {
+      // The snap grid: every column, quarters stronger; every step of strength (every whole number).
       const columns = Math.max(1, p.uiCurveGridColumns), rows = Math.max(1, p.uiCurveGridRows);
       for (let i = 1; i < columns; ++i) {
         const quarter = (i * 4) % columns === 0;
@@ -713,12 +773,18 @@ export class LayersView extends Component {
         g.drawVerticalLine(Math.trunc(this.frameToX(l.area, i / columns)), top, bottom);
       }
       g.setColour(theme.outline.brighter(0.6).withAlpha(0.5));
-      for (let j = 1; j < rows; ++j) g.drawHorizontalLine(Math.trunc(yFor(j / rows)), a.x, a.getRight());
+      if (wholeSteps <= 0 || wholeSteps > 24)
+        for (let j = 1; j < rows; ++j) g.drawHorizontalLine(Math.trunc(yFor(j / rows)), a.x, a.getRight());
     } else {
       g.setColour(theme.outline.withAlpha(0.5));
       for (let i = 1; i < 4; ++i) g.drawVerticalLine(Math.trunc(this.frameToX(l.area, i / 4)), top, bottom);
       g.setColour(theme.outline.withAlpha(0.3));
-      g.drawHorizontalLine(Math.trunc(yFor(0.5)), a.x, a.getRight());
+      if (wholeSteps <= 0 || wholeSteps > 24) g.drawHorizontalLine(Math.trunc(yFor(0.5)), a.x, a.getRight());
+    }
+    // Whole numbers: a line at each one (when they aren't too close together).
+    if (wholeSteps > 0 && wholeSteps <= 24 && (bottom - top) / wholeSteps >= 3) {
+      g.setColour(theme.outline.brighter(0.4).withAlpha(0.45));
+      for (let j = 1; j < wholeSteps; ++j) g.drawHorizontalLine(Math.trunc(yFor(j / wholeSteps)), a.x, a.getRight());
     }
     const editing = this.drag !== Drag.None && this.drag !== Drag.Ruler && this.dragCurveId === l.curveId && l.curveId !== 0;
     if (l.curveId !== 0) {
@@ -726,7 +792,7 @@ export class LayersView extends Component {
       const w = l.area.w;
       for (let px = 0; px <= w; px += 2) {
         const x = a.x + Math.min(px, w - 1);
-        const v = curveValue(l.curve, Math.min(px, w - 1) / Math.max(1, w - 1));
+        const v = range.heightOf(curveOutput(l.curve, Math.min(px, w - 1) / Math.max(1, w - 1)));
         if (px === 0) { line.startNewSubPath(x, yFor(v)); fill.startNewSubPath(x, bottom); }
         else line.lineTo(x, yFor(v));
         fill.lineTo(x, yFor(v));
@@ -768,6 +834,37 @@ export class LayersView extends Component {
     const fx = this.frameToX(l.area, p.displayFramePosition());
     g.setColour(theme.accent.withAlpha(0.55));
     g.drawVerticalLine(Math.trunc(fx), a.y, a.getBottom());
+
+    // The range's limits: click one to change them.
+    if (!l.highLabel.isEmpty()) {
+      g.setFont(theme.font(10.5, true));
+      for (const high of [true, false]) {
+        const box = high ? l.highLabel : l.lowLabel;
+        const hot = box.contains(this.lastMousePos) && this.isMouseOverOrDragging() && this.drag === Drag.None;
+        g.setColour(theme.panelRaised.withAlpha(hot ? 0.95 : 0.8));
+        theme.fillBox(g, box.toFloat(), 3);
+        g.setColour(hot ? theme.textDim : theme.outline.brighter(0.2));
+        theme.strokeBox(g, box.toFloat().reduced(0.5), 3, 1);
+        g.setColour(hot ? theme.text : theme.textDim);
+        g.drawText(curveValueText(range, high ? range.high : range.low), box, Justification.centred, false);
+      }
+    }
+
+    // The value under the mouse while drawing.
+    if (editing && (this.drag === Drag.Paint || this.drag === Drag.Line || this.drag === Drag.Point)) {
+      const text = curveValueText(range, range.valueAt(this.readoutHeight));
+      const font = theme.font(11, true);
+      const w = Math.ceil(font.getStringWidthFloat(text)) + 12;
+      const h = theme.scaledInt(16);
+      let pill = new Rectangle(this.readoutPos.x + 12, this.readoutPos.y - h - 6, w, h);
+      if (pill.getRight() > l.area.getRight() - 2) pill = pill.withX(this.readoutPos.x - 12 - w);
+      pill = pill.constrainedWithin(l.area);
+      g.setColour(theme.text.withAlpha(0.92));
+      theme.fillBox(g, pill.toFloat(), 3);
+      g.setColour(theme.background);
+      g.setFont(font);
+      g.drawText(text, pill, Justification.centred, false);
+    }
   }
 
   paintEmptyHint(g, area) {
@@ -786,6 +883,7 @@ export class LayersView extends Component {
     if (!p.equals(this.lastMousePos)) { this.lastMousePos = p; this.deletedPointHere = false; }
     const l = this.laneAt(p);
     let newHoverCurve = 0, newHoverResize = 0, newHoverSource = 0, newHoverPoint = -1, newHoverErase = false, newHoverFrame = this.hoverFrame;
+    let newHoverLimit = false;
     let tip = '';
     let cursor = MouseCursor.NormalCursor;
     const r = this.resizeHandleAt(p);
@@ -793,7 +891,8 @@ export class LayersView extends Component {
     if (r) { newHoverResize = r.heightKey(); cursor = MouseCursor.UpDownResizeCursor; tip = 'Drag to resize. Double-click to reset.'; }
     else if (this.rulerArea.contains(p)) { tip = 'Frame position'; cursor = H; }
     else if (l) {
-      if (l.area.contains(p) && l.curveId !== 0) {
+      if (l.highLabel.contains(p) || l.lowLabel.contains(p)) { newHoverLimit = true; cursor = H; tip = 'Range: click to edit'; }
+      else if (l.area.contains(p) && l.curveId !== 0) {
         newHoverCurve = l.curveId;
         newHoverErase = e.mods.isCommandDown() && !e.mods.isShiftDown();
         newHoverPoint = newHoverErase ? -1 : this.pointAt(l, p);
@@ -811,14 +910,16 @@ export class LayersView extends Component {
       else if (l.muteButton.contains(p)) { cursor = H; tip = 'Mute'; }
       else if (l.upButton.contains(p)) { cursor = H; tip = 'Move earlier'; }
       else if (l.downButton.contains(p)) { cursor = H; tip = 'Move later'; }
-      else if (l.removeButton.contains(p)) { cursor = H; tip = 'Remove (Del)'; }
+      else if (l.removeButton.contains(p)) { cursor = H; tip = l.kind === LaneKind.Automation ? 'Remove automation (Del)' : 'Remove (Del)'; }
       else if (l.expandButton.contains(p)) { cursor = H; tip = l.bounds.h > LayersView.kLaneHeight ? 'Collapse lane' : 'Expand lane'; }
       else if (l.actionButton.contains(p)) { cursor = H; tip = 'Convert base to layer'; }
       else if (l.kind === LaneKind.Base) { cursor = H; tip = 'Base'; }
-      else if (l.kind === LaneKind.LooseCurve) tip = 'Selected curve';
+      else if (l.kind === LaneKind.Automation) tip = l.removable ? 'Automation' : 'Curve';
     }
     if (newHoverCurve !== this.hoverCurveId || newHoverPoint !== this.hoverPoint || newHoverResize !== this.hoverResizeKey
-      || newHoverSource !== this.hoverSourceId || newHoverErase !== this.hoverErase || (newHoverErase && newHoverFrame !== this.hoverFrame)) {
+      || newHoverSource !== this.hoverSourceId || newHoverErase !== this.hoverErase || (newHoverErase && newHoverFrame !== this.hoverFrame)
+      || newHoverLimit !== this.hoverLimit || newHoverLimit) {
+      this.hoverLimit = newHoverLimit;
       this.hoverSourceId = newHoverSource;
       this.hoverCurveId = newHoverCurve; this.hoverPoint = newHoverPoint; this.hoverResizeKey = newHoverResize;
       this.hoverErase = newHoverErase; this.hoverFrame = newHoverFrame;
@@ -829,7 +930,8 @@ export class LayersView extends Component {
   }
 
   mouseExit() {
-    if (this.hoverCurveId !== 0 || this.hoverResizeKey !== 0 || this.hoverSourceId !== 0) {
+    if (this.hoverCurveId !== 0 || this.hoverResizeKey !== 0 || this.hoverSourceId !== 0 || this.hoverLimit) {
+      this.hoverLimit = false;
       this.hoverCurveId = 0; this.hoverSourceId = 0; this.hoverPoint = -1; this.hoverResizeKey = 0; this.hoverErase = false;
       this.repaint();
     }
@@ -873,6 +975,9 @@ export class LayersView extends Component {
       }
     }
     if (this.deletedPointHere) { this.proc.setStatus('No point'); return true; }
+    // A selected automation lane: its curve goes back to a number.
+    const selectedAutomation = this.lanes.find((l) => l.kind === LaneKind.Automation && l.selected && l.removable);
+    if (selectedAutomation) { this.proc.removeAutomation(selectedAutomation.curveId); return true; }
     if (selectedLayer) { this.proc.removeLayer(selectedLayer.nodeId); return true; }
     this.proc.setStatus('No layer selected');
     return true;
@@ -937,6 +1042,8 @@ export class LayersView extends Component {
       this.setLaneHeight(lane.heightKey(), this.laneHeight(lane) > LayersView.kLaneHeight ? LayersView.kLaneHeight : LayersView.kTallLaneHeight);
       return;
     }
+    if (lane.highLabel.contains(p) || lane.lowLabel.contains(p)) { this.editRange(lane); return; }
+    if (lane.kind === LaneKind.Automation && lane.removeButton.contains(p)) { proc.removeAutomation(lane.curveId); return; }
     if (lane.kind === LaneKind.Layer) {
       if (lane.modeChip.contains(p)) { this.showModeMenu(lane); return; }
       if (lane.muteButton.contains(p)) { proc.toggleLayerMute(lane.nodeId); return; }
@@ -961,6 +1068,8 @@ export class LayersView extends Component {
     proc.beginCurveEdit(this.dragCurveId);
     const f = this.xToFrame(lane, p.x), v = this.yToValue(lane, p.y);
     const point = this.pointAt(lane, p);
+    this.readoutPos = p;
+    this.readoutHeight = point >= 0 ? lane.curve.points[point].y : v;
     if (e.mods.isCommandDown() && !e.mods.isShiftDown()) {
       this.drag = Drag.Erase;
       this.eraseFrom = this.eraseTo = this.eraseAt = f;
@@ -981,7 +1090,7 @@ export class LayersView extends Component {
         const c = jlimit(0, columns, roundToInt(f * columns));
         this.gridMin = this.gridMax = this.lastGrid = c;
         this.lastValue = v;
-        this.gridValues[c] = this.snapValue(v);
+        this.gridValues[c] = this.snapValue(lane, v);
       } else {
         this.cells = new Array(jlimit(32, 1024, lane.area.w)).fill(0);
         const c = jlimit(0, this.cells.length - 1, roundToInt(f * (this.cells.length - 1)));
@@ -1057,7 +1166,9 @@ export class LayersView extends Component {
     this.strokeMoved = true;
     const snap = this.snapActive(e.mods);
     let f = this.xToFrame(lane, e.x), v = this.yToValue(lane, e.y);
-    if (snap && this.drag !== Drag.Paint) { f = this.snapFrame(f); v = this.snapValue(v); }
+    if (snap && this.drag !== Drag.Paint) { f = this.snapFrame(f); v = this.snapValue(lane, v); }
+    this.readoutPos = e.getPosition();
+    this.readoutHeight = this.drag === Drag.Paint && this.strokeSnapped ? this.snapValue(lane, v) : v;
     switch (this.drag) {
       case Drag.Point: {
         const c = this.strokeStart.clone();
@@ -1071,7 +1182,7 @@ export class LayersView extends Component {
         break;
       }
       case Drag.Line: {
-        const from = snap ? new Point(this.snapFrame(this.lineStart.x), this.snapValue(this.lineStart.y)) : this.lineStart;
+        const from = snap ? new Point(this.snapFrame(this.lineStart.x), this.snapValue(lane, this.lineStart.y)) : this.lineStart;
         proc.updateCurveEdit(paintCurve(this.strokeStart, from.x, f, [from.y, v]));
         break;
       }
@@ -1082,7 +1193,7 @@ export class LayersView extends Component {
           const step = c >= this.lastGrid ? 1 : -1;
           for (let i = this.lastGrid; ; i += step) {
             const t = c === this.lastGrid ? 1 : (i - this.lastGrid) / (c - this.lastGrid);
-            this.gridValues[i] = this.snapValue(this.lastValue + t * (v - this.lastValue));
+            this.gridValues[i] = this.snapValue(lane, this.lastValue + t * (v - this.lastValue));
             if (i === c) break;
           }
           this.gridMin = Math.min(this.gridMin, c);
@@ -1133,7 +1244,7 @@ export class LayersView extends Component {
       if (point >= 0) { this.removePoint(lane, point); return; }
       const snap = this.snapActive(e.mods);
       const f = this.xToFrame(lane, p.x), v = this.yToValue(lane, p.y);
-      c.points.push(new CurvePoint(snap ? this.snapFrame(f) : f, snap ? this.snapValue(v) : v));
+      c.points.push(new CurvePoint(snap ? this.snapFrame(f) : f, snap ? this.snapValue(lane, v) : v));
       tidyCurve(c);
       this.proc.setCurve(lane.curveId, c, 'Point added');
     }
@@ -1235,10 +1346,30 @@ export class LayersView extends Component {
     });
   }
 
+  /** Asks for a curve's new limits. */
+  editRange(lane) {
+    if (lane.curveId === 0) return;
+    const range = lane.curve.range.clone();
+    const id = lane.curveId;
+    const anchor = lane.highLabel.isEmpty() ? lane.area.withWidth(Math.min(40, lane.area.w)) : lane.highLabel;
+    TextPrompt.show(this, anchor, 'Range', ['Min', 'Max'], [formatNumber(range.low), formatNumber(range.high)], (v) => {
+      // Only plain numbers count ("abc" isn't 0).
+      const number = (text) => {
+        const t = String(text).trim();
+        return t !== '' && Number.isFinite(Number(t)) ? Number(t) : null;
+      };
+      const low = number(v[0]), high = number(v[1]);
+      const r = low !== null && high !== null ? makeCurveRange(low, high, range.whole) : null;
+      if (!r) { this.proc.setStatus('Invalid range'); return; }
+      this.proc.setCurveRange(id, r);
+    });
+  }
+
   showLaneMenu(lane, frameAtMouse, pointAtMouse) {
     const kShape = 100, kPreset = 200, kInvert = 300, kMirror = 301, kCopy = 302, kPaste = 303, kToAll = 304;
     const kMode = 400, kMute = 600, kEarlier = 601, kLater = 602, kSelect = 603, kRemove = 604, kGiveCurve = 605, kMakeCurve = 606, kTaller = 607;
     const kSmooth = 700, kRemovePoint = 800, kSelectSource = 900, kCopyLayer = 901, kCutLayer = 902, kPasteLayer = 903, kChangeWave = 10000;
+    const kRange = 1000, kWhole = 1001, kRemoveAutomation = 1002;
     const hasCurve = lane.curveId !== 0;
     const here = this.proc.frameSliderPosition();
     const m = new PopupMenu();
@@ -1266,6 +1397,9 @@ export class LayersView extends Component {
       m.addSubMenu('Ready-made shapes', presets);
       m.addItem(kInvert, 'Invert');
       m.addItem(kMirror, 'Reverse');
+      m.addSeparator();
+      m.addItem(kRange, 'Range...');
+      m.addItem(kWhole, 'Whole numbers', true, lane.curve.range.whole);
       m.addSeparator();
       m.addItem(kCopy, 'Copy curve');
       m.addItem(kPaste, 'Paste curve', LayersView.clipboard !== null);
@@ -1297,10 +1431,14 @@ export class LayersView extends Component {
       m.addItem(kCutLayer, 'Cut layer  (Ctrl+X)');
       m.addItem(kPasteLayer, 'Paste layer  (Ctrl+V)');
       m.addItem(kRemove, 'Remove layer  (Del)');
-    } else if (lane.kind === LaneKind.LooseCurve) {
-      m.addSeparator();
+    } else if (lane.kind === LaneKind.Automation) {
+      m.addSectionHeader('Automation');
       m.addItem(kSelect, 'Select in tree');
       m.addItem(kTaller, 'Expand lane', true, this.laneHeight(lane) > LayersView.kLaneHeight);
+      if (lane.removable) {
+        m.addSeparator();
+        m.addItem(kRemoveAutomation, 'Remove automation  (Del)');
+      }
     }
     const l = lane;
     const otherCurves = this.lanes.filter((x) => x.kind === LaneKind.Layer && x.curveId !== 0 && x.curveId !== lane.curveId).map((x) => x.curveId);
@@ -1315,15 +1453,32 @@ export class LayersView extends Component {
         proc.setCurve(l.curveId, c, 'Interpolation: ' + curveShapeName(c.shape));
       } else if (r >= kPreset && r < kPreset + kNumCurvePresets) {
         const pr = r - kPreset;
-        proc.setCurve(l.curveId, curvePreset(pr, here, l.curve.shape), 'Curve: ' + curvePresetName(pr));
+        const c = curvePreset(pr, here, l.curve.shape);
+        c.range = l.curve.range.clone();
+        proc.setCurve(l.curveId, c, 'Curve: ' + curvePresetName(pr));
       } else if (r === kInvert) proc.setCurve(l.curveId, invertCurve(l.curve), 'Curve inverted');
       else if (r === kMirror) proc.setCurve(l.curveId, mirrorCurve(l.curve), 'Curve reversed');
       else if (r === kCopy) { LayersView.clipboard = l.curve.clone(); proc.setStatus('Curve copied'); }
-      else if (r === kPaste && LayersView.clipboard) proc.setCurve(l.curveId, LayersView.clipboard.clone(), 'Curve pasted');
+      else if (r === kPaste && LayersView.clipboard) {
+        // The drawing, in this curve's range.
+        const c = LayersView.clipboard.clone();
+        c.range = l.curve.range.clone();
+        proc.setCurve(l.curveId, c, 'Curve pasted');
+      }
+      else if (r === kRange) this.editRange(l);
+      else if (r === kWhole) {
+        const range = l.curve.range.clone();
+        range.whole = !range.whole;
+        proc.setCurveRange(l.curveId, range);
+      }
+      else if (r === kRemoveAutomation) proc.removeAutomation(l.curveId);
       else if (r === kToAll) {
         const curve = l.curve;
         proc.edit((d) => {
-          for (const id of otherCurves) { const n = d.findAnywhere(id); if (n) n.curve = curve.clone(); }
+          for (const id of otherCurves) {
+            const n = d.findAnywhere(id);
+            if (n) { const range = n.curve.range; n.curve = curve.clone(); n.curve.range = range; } // each keeps its own range
+          }
           return otherCurves.length === 0 ? EditResult.none('No other layers') : EditResult.done(0, 'Curve applied to all layers');
         });
       } else if (r >= kMode && r < kMode + kNumBlendModes) proc.setLayerBlendMode(l.nodeId, r - kMode);

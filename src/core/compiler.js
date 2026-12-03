@@ -2,7 +2,7 @@
 import { NodeKind, visitTree } from './node.js';
 import { Library, CycleFx, cpow } from './library.js';
 import { kDrawnHarmonics, kHarmonicTicks } from './types.js';
-import { curveValue } from './curve.js';
+import { curveOutput } from './curve.js';
 import { fftOfSize } from './fft.js';
 import { clamp } from './util.js';
 
@@ -454,7 +454,7 @@ export function runProgram(program, regs, n, spectral = false) {
         let lastX = NaN, lastY = 0;
         for (let i = 0; i < n; ++i) {
           const x = regs[a + i];
-          if (x !== lastX) { lastX = x; lastY = ins.curve ? curveValue(ins.curve, x) : 1.0; }
+          if (x !== lastX) { lastX = x; lastY = ins.curve ? curveOutput(ins.curve, x) : 1.0; }
           regs[d + i] = lastY;
         }
         break;

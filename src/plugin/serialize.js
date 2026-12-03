@@ -1,6 +1,6 @@
 // Plain-data forms of trees and render requests/results, for postMessage between threads.
 import { Node, bumpNodeIds } from '../core/node.js';
-import { Curve, CurvePoint } from '../core/curve.js';
+import { Curve, CurvePoint, CurveRange } from '../core/curve.js';
 import { SampleTable } from '../core/sample.js';
 import { RenderRequest, RenderResult } from '../core/renderer.js';
 import { LiveValues } from '../core/compiler.js';
@@ -14,7 +14,10 @@ export function treeToData(n) {
   if (n.phases.length) d.ph = n.phases;
   if (n.partialLevels.size) d.pl = Array.from(n.partialLevels);
   if (n.partialPhases.size) d.pp = Array.from(n.partialPhases);
-  if (n.curve.points.length || n.curve.shape !== 2) d.cv = { s: n.curve.shape, p: n.curve.points.map((p) => [p.x, p.y]) };
+  if (n.curve.points.length || n.curve.shape !== 2 || !n.curve.range.isDefault()) {
+    d.cv = { s: n.curve.shape, p: n.curve.points.map((p) => [p.x, p.y]) };
+    if (!n.curve.range.isDefault()) d.cv.r = [n.curve.range.low, n.curve.range.high, n.curve.range.whole ? 1 : 0];
+  }
   if (n.sample) d.sm = n.sample.serial;
   if (n.children.length) d.c = n.children.map((c) => (c ? treeToData(c) : null));
   return d;
@@ -31,7 +34,12 @@ export function treeFromData(d, samples) {
   n.phases = d.ph ? Array.from(d.ph) : [];
   n.partialLevels = new Map(d.pl || []);
   n.partialPhases = new Map(d.pp || []);
-  if (d.cv) { n.curve = new Curve(); n.curve.shape = d.cv.s; n.curve.points = d.cv.p.map(([x, y]) => new CurvePoint(x, y)); }
+  if (d.cv) {
+    n.curve = new Curve();
+    n.curve.shape = d.cv.s;
+    n.curve.points = d.cv.p.map(([x, y]) => new CurvePoint(x, y));
+    if (d.cv.r) n.curve.range = new CurveRange(d.cv.r[0], d.cv.r[1], !!d.cv.r[2]);
+  }
   if (d.sm) n.sample = samples.get(d.sm) || null;
   if (d.c) n.children = d.c.map((c) => (c ? treeFromData(c, samples) : null));
   return n;
