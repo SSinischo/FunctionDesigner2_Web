@@ -503,7 +503,7 @@ export class TreeEditor extends Component {
       return true;
     }
     if (code === KeyPress.deleteKey || code === KeyPress.backspaceKey) { this.proc.editTree(sel, (root) => deleteNode(root, sel)); return true; }
-    if (code === KeyPress.returnKey || code === 113) { this.startInlineEdit(sel); return true; }
+    if (code === KeyPress.returnKey || code === KeyPress.F2Key) { this.startInlineEdit(sel); return true; }
     if (mods.isCommandDown()) {
       switch (code) {
         case 66: this.proc.editTree(sel, (root) => toggleBypass(root, sel)); return true;

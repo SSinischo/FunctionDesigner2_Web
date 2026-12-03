@@ -41,16 +41,21 @@ export class ModifierKeys {
 }
 
 export class KeyPress {
-  static spaceKey = 32; static escapeKey = 27; static returnKey = 13; static tabKey = 9; static deleteKey = 46;
-  static backspaceKey = 8; static insertKey = 45; static upKey = 38; static downKey = 40; static leftKey = 37;
-  static rightKey = 39; static pageUpKey = 33; static pageDownKey = 34; static homeKey = 36; static endKey = 35;
-  static F1Key = 112;
+  // As in JUCE, keys without a character carry extendedKeyModifier, so none of them equals a typed character
+  // (otherwise '(' would be downKey, '.' deleteKey, '&' upKey...).
+  static extendedKeyModifier = 0x10000;
+  static spaceKey = 32; static escapeKey = 27; static returnKey = 13; static tabKey = 9; static backspaceKey = 8;
+  static deleteKey = 0x10000 | 46; static insertKey = 0x10000 | 45; static upKey = 0x10000 | 38; static downKey = 0x10000 | 40;
+  static leftKey = 0x10000 | 37; static rightKey = 0x10000 | 39; static pageUpKey = 0x10000 | 33; static pageDownKey = 0x10000 | 34;
+  static homeKey = 0x10000 | 36; static endKey = 0x10000 | 35; static F1Key = 0x10000 | 112; static F2Key = 0x10000 | 113;
   constructor(code = 0, mods = new ModifierKeys(), ch = '') {
     this.code = code; this.mods = mods instanceof ModifierKeys ? mods : new ModifierKeys(mods); this.ch = ch;
   }
   static fromEvent(e) {
-    const map = { ' ': 32, Escape: 27, Enter: 13, Tab: 9, Delete: 46, Backspace: 8, Insert: 45, ArrowUp: 38, ArrowDown: 40,
-      ArrowLeft: 37, ArrowRight: 39, PageUp: 33, PageDown: 34, Home: 36, End: 35, F1: 112 };
+    const K = KeyPress;
+    const map = { ' ': K.spaceKey, Escape: K.escapeKey, Enter: K.returnKey, Tab: K.tabKey, Delete: K.deleteKey, Backspace: K.backspaceKey,
+      Insert: K.insertKey, ArrowUp: K.upKey, ArrowDown: K.downKey, ArrowLeft: K.leftKey, ArrowRight: K.rightKey, PageUp: K.pageUpKey,
+      PageDown: K.pageDownKey, Home: K.homeKey, End: K.endKey, F1: K.F1Key, F2: K.F2Key };
     let code = map[e.key];
     let ch = e.key.length === 1 ? e.key : '';
     if (code === undefined) {
@@ -59,7 +64,7 @@ export class KeyPress {
         const c = e.key;
         code = /[a-z]/i.test(c) ? c.toUpperCase().charCodeAt(0) : c.charCodeAt(0);
         if (e.code && /^Digit\d$/.test(e.code)) code = e.code.charCodeAt(5);
-      } else code = e.keyCode || 0;
+      } else code = e.keyCode ? (K.extendedKeyModifier | e.keyCode) : 0;
     }
     return new KeyPress(code, ModifierKeys.fromEvent(e, 0).withoutMouseButtons(), ch);
   }
