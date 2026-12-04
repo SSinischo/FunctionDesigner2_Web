@@ -1,7 +1,7 @@
 // Port of src/plugin/PluginProcessor.{h,cpp}: owns the document, the parameters, the render worker and the
 // audio thread, and is the UI's editing API. Every editing call is one undoable step.
 import {
-  NodeKind, makeEmpty, makeNumber, makeVariable, makeOperator, makeCall, makeParam, cloneTree, findNode, findSlot,
+  NodeKind, makeEmpty, makeNumber, makeVariable, makeOperator, makeCall, makeParam, cloneTree, findNode, findSlot, containsId,
   drawnNodes, curveNodes, sampleNodes, curvesToString, curvesFromString, setAllDrawings, transferDrawings,
   makeSampleNode, Slot,
 } from '../core/node.js';
@@ -166,7 +166,7 @@ export class FD2Processor {
     this.latest = null;
     this.audition = null; this.auditionTree = -1;
     this.renderSerial = 0;
-    this.drawTargetId = 0; this.drawingAddedNode = false; this.drawChannel = HarmonicChannel.Levels;
+    this.drawTargetId = 0; this.drawingAddedNode = false; this.drawingAddedLayer = false; this.drawChannel = HarmonicChannel.Levels;
     this.curveEditId = 0; this.curveEditBefore = new Curve();
     this.numberDragId = 0; this.numberDragBefore = 0; this.numberDragWasEmpty = false;
     this.lastRequestedParams = null; this.lastRequestedFrame = -1; this.renderPending = true;
@@ -632,16 +632,51 @@ export class FD2Processor {
     this.doc.pushUndo();
     const target = this.selectedDrawnNode();
     this.drawTargetId = target ? target.id : 0;
-    this.drawingAddedNode = false;
+    this.drawingAddedNode = this.drawingAddedLayer = false;
     this.drawChannel = channel;
   }
 
-  addDrawnNode() {
+  /** True when the Layers view is showing and its base lane holds the selection (not a layer or a curve). */
+  newDrawingIsALayer() {
+    if (this.uiCentreTab !== 1) return false;
+    // The base lane shows the selection: the whole stack, or anything in the base other than an automation curve.
+    const stack = this.currentLayerStack();
+    const selected = this.doc.state.selectedId;
+    const n = this.doc.selectedNode();
+    if (!n || selected === stack.topId) return true;
+    const base = this.doc.findAnywhere(stack.baseId);
+    return !!base && containsId(base, selected) && !n.isCurve();
+  }
+
+  /** The status message for a drawn node addDrawnNode added. */
+  static addedDrawnMessage(asLayer, copied = false) {
+    if (asLayer) return copied ? 'Harmonics copied to a new layer' : 'Added drawn-harmonics layer';
+    return copied ? 'Harmonics copied' : 'Added drawn node';
+  }
+
+  /** Adds a new drawn node and selects it (for drawing with none selected): a new layer on top of the stack
+      when the Layers view shows with its base selected (see newDrawingIsALayer; `out.asLayer` says so), else
+      '+ drawn' around the tree holding the selection. */
+  addDrawnNode(out = null) {
+    const node = makeVariable('drawn');
+
+    // In the Layers view with the base selected: a new layer on top of the stack, as addLayers adds one.
+    if (this.newDrawingIsALayer()) {
+      const stack = this.currentLayerStack();
+      const root = this.doc.treeRootFor(stack.topId);
+      if (root && Layers.wrapInLayer(root, stack.topId, Layers.BlendMode.Add, node, this.newLayerCurve(), 'drawn harmonics').changed) {
+        this.doc.select(node.id);
+        this.fireTip('layers');
+        if (out) out.asLayer = true;
+        return node;
+      }
+    }
+
     let root = this.doc.treeRootFor(this.doc.selectedOrRoot());
     if (!root) root = new Slot(this.doc.state, 'root');
-    const node = makeVariable('drawn');
     root.v = (!root.v || root.v.kind === NodeKind.Empty) ? node : makeOperator('+', [root.v, node]);
     this.doc.select(node.id);
+    if (out) out.asLayer = false;
     return node;
   }
 
@@ -655,8 +690,10 @@ export class FD2Processor {
     value = Math.fround(Math.min(1, Math.max(0, value)));
     if (this.drawTargetId === 0) {
       if (value <= 0 || this.drawChannel === HarmonicChannel.Phases) return;
-      this.drawTargetId = this.addDrawnNode().id;
+      const out = { asLayer: false };
+      this.drawTargetId = this.addDrawnNode(out).id;
       this.drawingAddedNode = true;
+      this.drawingAddedLayer = out.asLayer;
     }
     const n = this.doc.findAnywhere(this.drawTargetId);
     if (!n || !n.isDrawn()) return;
@@ -670,11 +707,11 @@ export class FD2Processor {
       if (this.drawChannel === HarmonicChannel.Phases) this.setStatus('No drawn node selected');
       return;
     }
-    if (this.drawingAddedNode) { this.setStatus('Added drawn node'); this.fireTip('drawn'); }
+    if (this.drawingAddedNode) { this.setStatus(FD2Processor.addedDrawnMessage(this.drawingAddedLayer)); this.fireTip('drawn'); }
     else if (this.drawChannel === HarmonicChannel.Phases) this.setStatus('Phases updated');
     else this.setStatus('Drawing updated');
     this.drawTargetId = 0;
-    this.drawingAddedNode = false;
+    this.drawingAddedNode = this.drawingAddedLayer = false;
     this.doc.ensureValidSelection();
     this.documentChanged();
   }
@@ -687,26 +724,30 @@ export class FD2Processor {
       let n = d.selectedNode() ? Layers.drawnNodeToEdit(d.selectedNode()) : null;
       const keep = d.state.selectedId; // a layer stays selected when its drawing changes
       let added = false;
+      const out = { asLayer: false };
       if (!n) {
         if (phases || !harmonicOpGenerates(op)) return EditResult.none('No drawn node selected');
-        n = this.addDrawnNode();
+        n = this.addDrawnNode(out);
         added = true;
       }
       if (!applyHarmonicOpToNode(n, op, channel, tick, seed, count))
         return EditResult.none(phases ? "The phases didn't change." : "The drawing didn't change.");
       if (added) this.fireTip('drawn');
-      return EditResult.done(added ? n.id : keep, added ? 'Added drawn node' : phases ? 'Phases updated' : 'Drawing updated');
+      return EditResult.done(added ? n.id : keep, added ? FD2Processor.addedDrawnMessage(out.asLayer) : phases ? 'Phases updated' : 'Drawing updated');
     });
   }
 
-  /** Adds a new drawn node ('+ drawn') with these levels and phases (both may be empty) and selects it. */
+  /** Adds a new drawn node with these levels and phases (both may be empty) and selects it (one undo step):
+      '+ drawn' in the tree that holds the selection, or a new layer when the Layers view shows with its base
+      selected (see addDrawnNode). */
   addDrawnNodeWith(levels, phases) {
     this.edit(() => {
-      const n = this.addDrawnNode();
+      const out = { asLayer: false };
+      const n = this.addDrawnNode(out);
       n.levels = levels;
       n.phases = phases;
       this.fireTip('drawn');
-      return EditResult.done(n.id, levels.length ? 'Harmonics copied' : 'Added drawn node');
+      return EditResult.done(n.id, FD2Processor.addedDrawnMessage(out.asLayer, levels.length > 0));
     });
   }
 
