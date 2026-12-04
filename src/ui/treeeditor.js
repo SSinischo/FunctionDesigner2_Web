@@ -40,6 +40,18 @@ function headText(n) {
   return chipText(n, null);
 }
 
+// A small picture of a curve across the wavetable, inside `box`.
+function drawCurvePicture(g, box, curve, colour) {
+  const line = new Path();
+  for (let i = 0; i <= 44; ++i) {
+    const f = i / 44;
+    const px = box.x + 2 + f * (box.w - 4), py = box.getBottom() - 2 - curveValue(curve, f) * (box.h - 4);
+    if (i === 0) line.startNewSubPath(px, py); else line.lineTo(px, py);
+  }
+  g.setColour(colour);
+  g.strokePath(line, new PathStrokeType(1.4));
+}
+
 function dashedBox(g, rect, radius, dashes, thickness = 1) {
   const p = theme.boxPath(rect, radius);
   const ctx = g.ctx;
@@ -119,7 +131,7 @@ export class TreeEditor extends Component {
       x = r.titleBounds.getRight() + 12;
       for (const c of r.chips) {
         if (c.slotLabel) x += textWidth(lf, c.slotLabel + ':') + 4;
-        const w = textWidth(cf, c.text) + chipPad;
+        const w = c.curve ? theme.scaledInt(56) : textWidth(cf, c.text) + chipPad;
         c.bounds = new Rectangle(x, r.bounds.y + 3, w, r.bounds.h - 6);
         x = c.bounds.getRight() + 10;
       }
@@ -170,7 +182,8 @@ export class TreeEditor extends Component {
     const chipFor = (child, i, full) => {
       const spec = lib.argSpecFor(node, i);
       return { id: child.id, slotLabel: node.kind === NodeKind.Call && spec ? spec.name : '',
-        text: full || child.isLeaf() ? chipText(child, spec) : headText(child), colour: theme.forNode(child), empty: child.kind === NodeKind.Empty, bounds: new Rectangle() };
+        text: full || child.isLeaf() ? chipText(child, spec) : headText(child), colour: theme.forNode(child), empty: child.kind === NodeKind.Empty,
+        curve: child.isCurve(), bounds: new Rectangle() };
     };
     if (inlineChildren) node.children.forEach((child, i) => r.chips.push(chipFor(child, i, true)));
     r.expandable = node.children.length > 0 && !inlineChildren;
@@ -303,14 +316,7 @@ export class TreeEditor extends Component {
         const box = new Rectangle(left, r.bounds.y + 5, 90, r.bounds.h - 10);
         if (box.getRight() < r.bounds.getRight() - 4) {
           g.setColour(theme.background); theme.fillBox(g, box, 3);
-          const line = new Path();
-          for (let i = 0; i <= 44; ++i) {
-            const f = i / 44;
-            const px = box.x + 2 + f * (box.w - 4), py = box.getBottom() - 2 - curveValue(node.curve, f) * (box.h - 4);
-            if (i === 0) line.startNewSubPath(px, py); else line.lineTo(px, py);
-          }
-          g.setColour(r.colour.withAlpha(0.9 * alpha));
-          g.strokePath(line, new PathStrokeType(1.4));
+          drawCurvePicture(g, box, node.curve, r.colour.withAlpha(0.9 * alpha));
         }
       }
       for (const c of r.chips) {
@@ -326,6 +332,9 @@ export class TreeEditor extends Component {
         else { g.setColour(c.colour.withAlpha(0.55)); theme.strokeBox(g, cr.reduced(0.5), 4, 1); }
         if (c.id === selected) { g.setColour(theme.selection); theme.strokeBox(g, cr.reduced(0.5), 4, 2); }
         if (c.id === this.dropTargetId) { g.setColour(theme.accent); theme.strokeBox(g, cr.reduced(0.5), 4, 2); }
+        // A curve chip shows the curve itself, as a curve's own row does.
+        const curveNode = c.curve ? doc.findAnywhere(c.id) : null;
+        if (curveNode && curveNode.isCurve()) { drawCurvePicture(g, cr.reduced(3, 2), curveNode.curve, c.colour.brighter(0.3)); continue; }
         g.setFont(chipFont());
         g.setColour(c.empty ? theme.textFaint : c.colour.brighter(0.3));
         g.drawText(c.text, c.bounds, Justification.centred, false);
