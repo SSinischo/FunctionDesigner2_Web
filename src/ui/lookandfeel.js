@@ -173,7 +173,7 @@ export class LookAndFeel extends LookAndFeelV4 {
     s(CI.Slider.textBoxTextColourId, t.textDim);
     s(CI.Slider.textBoxOutlineColourId, Colours.transparentBlack);
     s(CI.Slider.textBoxBackgroundColourId, Colours.transparentBlack);
-    s(CI.Slider.rotarySliderFillColourId, t.accent);
+    s(CI.Slider.rotarySliderFillColourId, style.secondControls ? t.accent2 : t.accent);
     s(CI.Slider.rotarySliderOutlineColourId, t.outline);
     s(CI.Slider.trackColourId, t.accent);
     s(CI.Slider.backgroundColourId, t.outline);
@@ -195,7 +195,7 @@ export class LookAndFeel extends LookAndFeelV4 {
   defaultFont(height) { return font(height); }
 
   drawRotarySlider(g, x, y, width, height, sliderPos, startAngle, endAngle, slider) {
-    const ticks = style.corner !== Corner.Round || style.grid === Grid.Graticule;
+    const ticks = style.corner !== Corner.Round || style.grid === Grid.Graticule || style.details;
     const bounds = new Rectangle(x, y, width, height).reduced(ticks ? 5 : 3);
     const radius = Math.min(bounds.w, bounds.h) * 0.5;
     const centre = bounds.getCentre();
@@ -213,7 +213,7 @@ export class LookAndFeel extends LookAndFeelV4 {
       g.setColour(theme.outline); g.drawEllipse(new Rectangle(face * 2, face * 2).withCentre(centre), 1);
     }
     if (ticks) {
-      g.setColour(theme.textFaint.withAlpha(0.8));
+      g.setColour(theme.textFaint.withAlpha(style.details ? 0.6 : 0.8));
       for (let i = 0; i <= 10; ++i) {
         const a = startAngle + (endAngle - startAngle) * i / 10;
         const len = (i === 0 || i === 5 || i === 10) ? 3.5 : 2;
@@ -261,6 +261,10 @@ export class LookAndFeel extends LookAndFeelV4 {
     const value = new Path(); value.startNewSubPath(r.x, cy); value.lineTo(sliderPos, cy);
     if (isGradient()) {
       g.setGradientFill(new ColourGradient(theme.accent, r.x, cy, theme.accent2, r.getRight(), cy, false));
+      g.fillRoundedRectangle(r.x, cy - trackH * 0.5, sliderPos - r.x, trackH, trackH * 0.5);
+    } else if (style.secondControls) {
+      // The second colour warming into the main one along the range.
+      g.setGradientFill(new ColourGradient(theme.accent2, r.x, cy, theme.accent, r.getRight(), cy, false));
       g.fillRoundedRectangle(r.x, cy - trackH * 0.5, sliderPos - r.x, trackH, trackH * 0.5);
     } else if (style.glow > 0.01) strokeGlow(g, value, fill, trackH, 0.6);
     else { g.setColour(fill); g.fillRoundedRectangle(r.x, cy - trackH * 0.5, sliderPos - r.x, trackH, style.corner === Corner.Round ? trackH * 0.5 : 0); }

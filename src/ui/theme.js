@@ -45,8 +45,8 @@ export let dataColours = [];
 export const style = {
   id: '', name: '', tagline: '', light: false, corner: Corner.Round, radiusScale: 1, glow: 0, waveFill: 0,
   brackets: false, scanlines: false, grid: Grid.Lines, bars: Bars.Solid, tint: Tint.Accent, knob: Knob.Arc,
-  panels: Panels.Flat, trace: Trace.Line, titleTracking: 0.08, titleMark: false, sansScale: 1, monoScale: 1,
-  sans: null, sansBold: null, mono: null,
+  panels: Panels.Flat, trace: Trace.Line, titleTracking: 0.08, titleMark: false, secondControls: false, details: false,
+  sansScale: 1, monoScale: 1, sans: null, sansBold: null, mono: null,
 };
 
 const C = (v) => new Colour(v >>> 0);
@@ -62,7 +62,7 @@ function def(id, name, tagline, colours, k, light, corner, radiusScale, glow, wa
     warning, danger, selection, param, myBlocks, playing, number, empty, keyWhite, keyBlack, keyLine, cats: cats(k), light,
     corner, radiusScale, glow, waveFill, brackets, scanlines, grid, bars, titleTracking, titleMark, sans, sansBold, mono,
     sansScale, monoScale, knob: Knob.Arc, panels: Panels.Flat, trace: Trace.Line, tint: Tint.Accent, screen: 0, data: [0, 0, 0, 0, 0, 0],
-    customColours: false, ...extra,
+    customColours: false, secondControls: false, details: false, ...extra,
   };
 }
 
@@ -117,15 +117,16 @@ const defs = [
     'IBMPlexSans', 'IBMPlexSansSemiBold', 'IBMPlexMono', 1.0, 0.98,
     { knob: Knob.Cap, panels: Panels.Raised, trace: Trace.Line, tint: Tint.Level, screen: 0xff15171a,
       data: [0xff5fbf8a, 0xff8fcc6a, 0xffc8cc5a, 0xffe5b045, 0xffe58a3c, 0xffe0603a] }),
-  def('nocturne', 'Nocturne', 'Soft cards, pins',
-    [0xff121419, 0xff1a1d23, 0xff22262d, 0xff2e333c, 0xffdfe2e8, 0xff969cab, 0xff626877,
-      0xffd9a0a6, 0xff8fc0c0, 0xff9aaee0, 0xff121419, 0xffe2b878, 0xffe07a7a, 0xff5c6fa8,
-      0xff8fc0c0, 0xffe2c690, 0xffb5a6e0, 0xffc4c8d0, 0xff626877, 0xffcfd3db, 0xff15171c, 0xff626877],
+  def('nocturne', 'Nocturne', 'Sunrise, soft cards, pins',
+    [0xff15121a, 0xff1d1922, 0xff26212b, 0xff372f3c, 0xfff3e9e2, 0xffab9fa5, 0xff716771,
+      0xffffaa4c, 0xffff6f86, 0xffb0b2f2, 0xff1a1216, 0xffffd166, 0xffff4d4d, 0xffffaa4c,
+      0xffff6f86, 0xffe8c98e, 0xffb5a6e0, 0xffd9cfc9, 0xff716771, 0xffebe3dc, 0xff17131a, 0xff716771],
     [0xffdcbc84, 0xffd99a86, 0xffd49ab4, 0xffaec792, 0xff8cc3cc, 0xffaba6dc, 0xffc8a6d6, 0xff8fc6b8, 0xffb8acdc, 0xff92cbc4, 0xffa9aebb, 0xff9aaee0, 0xffaac6e0],
     false, Corner.Round, 1.6, 0.2, 0.0, false, false, Grid.Dots, Bars.Pins, 0.12, false,
     'SpaceGrotesk', 'SpaceGroteskSemiBold', 'FiraCode', 1.1, 1.04,
-    { knob: Knob.Arc, panels: Panels.Cards, trace: Trace.Fill, tint: Tint.Level, screen: 0xff0e1014,
-      data: [0xff5f7fae, 0xff6f9fb8, 0xff8fc0c0, 0xffc0b9a8, 0xffd9a0a6, 0xffe2b878], customColours: true }),
+    { knob: Knob.Arc, panels: Panels.Cards, trace: Trace.Fill, tint: Tint.Level, screen: 0xff110e14,
+      data: [0xff8a4a6c, 0xffc2597a, 0xffff6f86, 0xffff8c66, 0xffffaa4c, 0xffffd27f], customColours: true,
+      secondControls: true, details: true }),
 ];
 
 let currentCats = null;
@@ -159,7 +160,8 @@ export function apply(index) {
   Object.assign(style, {
     id: d.id, name: d.name, tagline: d.tagline, light: d.light, corner: d.corner, radiusScale: d.radiusScale, glow: d.glow,
     waveFill: d.waveFill, brackets: d.brackets, scanlines: d.scanlines, grid: d.grid, bars: d.bars, tint: d.tint, knob: d.knob,
-    panels: d.panels, trace: d.trace, titleTracking: d.titleTracking, titleMark: d.titleMark, sansScale: d.sansScale,
+    panels: d.panels, trace: d.trace, titleTracking: d.titleTracking, titleMark: d.titleMark, secondControls: d.secondControls,
+    details: d.details, sansScale: d.sansScale,
     monoScale: d.monoScale, sans: familyOf(d.sans), sansBold: familyOf(d.sansBold), mono: familyOf(d.mono),
   });
   Font.boldFamily = { [style.sans]: style.sansBold };
@@ -178,9 +180,11 @@ export function setCustomColours(main, second) {
   accent = main;
   accent2 = second;
   paramColour = second;
+  selection = main; // the selection stroke follows the main colour
   if (main.equals(C(d.accent)) && second.equals(C(d.accent2))) {
     dataColours = d.data.map((v) => C(v));
     paramColour = C(d.param);
+    selection = C(d.selection);
   } else {
     dataColours = [second.withMultipliedBrightness(0.7), second.withMultipliedBrightness(0.85), second,
       second.interpolatedWith(main, 0.5), main, main.brighter(0.2)];
@@ -401,6 +405,21 @@ export function drawPlotBackground(g, r, radius) {
 }
 
 export function drawPlotOverlay(g, r) {
+  if (style.details && r.w > 120 && r.h > 40) {
+    // Ruler ticks along the sides and the bottom, on the dot grid's rows and columns; every fourth is longer.
+    g.setColour(textFaint.withAlpha(0.45));
+    let i = 0;
+    for (let y = r.y + 8; y < r.getBottom() - 4; y += 16, ++i) {
+      const len = i % 4 === 3 ? 5 : 3;
+      g.fillRect(r.x, y, len, 1);
+      g.fillRect(r.getRight() - len, y, len, 1);
+    }
+    i = 0;
+    for (let x = r.x + 8; x < r.getRight() - 4; x += 16, ++i) {
+      const len = i % 4 === 3 ? 5 : 3;
+      g.fillRect(x, r.getBottom() - len, 1, len);
+    }
+  }
   if (style.scanlines) {
     g.saveState();
     g.reduceClipRegion(r.toNearestInt());
@@ -650,6 +669,18 @@ export function drawTrace(g, cycle, d, colour) {
   strokeGlow(g, main, colour, 2, 1);
 }
 
+/** A machined edge: a faint light along the top of a card, fading out towards its corners. */
+function drawLitEdge(g, r, radius) {
+  const inset = Math.min(r.w * 0.25, radius * style.radiusScale);
+  const line = new Rectangle(r.x + inset, r.y + 1, r.w - inset * 2, 1);
+  if (line.w < 8) return;
+  const lit = Colours.white.withAlpha(style.light ? 0.5 : 0.07);
+  const grad = new ColourGradient(lit.withAlpha(0), line.x, 0, lit.withAlpha(0), line.getRight(), 0, false);
+  grad.addColour(0.2, lit); grad.addColour(0.8, lit);
+  g.setGradientFill(grad);
+  g.fillRect(line);
+}
+
 export function drawPanel(g, bounds, edges = 0) {
   const r = bounds.toFloat();
   switch (style.panels) {
@@ -660,6 +691,7 @@ export function drawPanel(g, bounds, edges = 0) {
       g.setColour(Colours.black.withAlpha(style.light ? 0.06 : 0.3)); fillBox(g, card.translated(0, 1.5), 9);
       g.setColour(panel); fillBox(g, card, 9);
       g.setColour(outline.withAlpha(0.55)); strokeBox(g, card.reduced(0.5), 9, 1);
+      if (style.details) drawLitEdge(g, card, 9);
       break;
     }
     case Panels.Wells: {
@@ -682,7 +714,10 @@ export function drawPanel(g, bounds, edges = 0) {
 export function drawGroup(g, r, radius) {
   switch (style.panels) {
     case Panels.Flat: g.setColour(panelRaised); fillBox(g, r, radius); break;
-    case Panels.Cards: g.setColour(panelRaised); fillBox(g, r, radius); g.setColour(outline.withAlpha(0.5)); strokeBox(g, r.reduced(0.5), radius, 1); break;
+    case Panels.Cards:
+      g.setColour(panelRaised); fillBox(g, r, radius); g.setColour(outline.withAlpha(0.5)); strokeBox(g, r.reduced(0.5), radius, 1);
+      if (style.details) drawLitEdge(g, r, radius);
+      break;
     case Panels.Wells: {
       g.setColour(style.light ? panel.darker(0.04) : background); fillBox(g, r, radius);
       g.saveState();
@@ -790,7 +825,10 @@ export function drawHeaderRule(g, line) {
     g.setColour(accent.withAlpha(0.35));
     for (let x = line.x + 190; x < line.getRight(); x += 8) g.fillRect(x, line.y - 2, 1, Math.trunc((x - line.x) / 8) % 8 === 0 ? 3 : 2);
   } else if (style.grid === Grid.Dots) {
-    g.setColour(accent); g.fillRect(line.x, line.y - 1, 40, 2);
+    // A short lit segment under the logo: the main colour, or the second colour warming into the main one.
+    if (style.secondControls) g.setGradientFill(new ColourGradient(accent2, line.x, 0, accent, line.x + 40, 0, false));
+    else g.setColour(accent);
+    g.fillRect(line.x, line.y - 1, 40, 2);
   } else if (style.glow > 0.01) {
     g.setGradientFill(new ColourGradient(accent.withAlpha(0.5), line.x, 0, accent.withAlpha(0), line.getRight() * 0.6, 0, false));
     g.fillRect(line.withHeight(1));
