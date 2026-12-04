@@ -107,8 +107,12 @@ function newLane(o) {
   const l = {
     kind: LaneKind.Layer, nodeId: 0, curveId: 0, waveId: 0, mode: BlendMode.Add, muted: false, selected: false, blank: false, label: '', detail: '',
     removable: false, // an automation lane whose curve can be turned back into a number
+    topId: 0,          // the base's: the outermost layer (the base with every layer applied)
+    baseOnly: false,   // the base's: the base itself is selected (its preview is the base alone)
+    withLayers: false, // the base's: the outermost layer is selected (the preview is the whole stack)
     curve: new Curve(), computed: [], bounds: e(), header: e(), area: e(), modeChip: e(), waveLabel: e(), detailArea: e(), muteButton: e(),
     upButton: e(), downButton: e(), removeButton: e(), actionButton: e(), expandButton: e(), resizeHandle: e(),
+    soloButton: e(), mixButton: e(), // the base's preview buttons: Base only, Base + layers
     highLabel: e(), lowLabel: e(), // the range's limits, at the left of the curve (click to edit)
     ...o,
   };
@@ -184,6 +188,7 @@ export class LayersView extends Component {
   static rulerHeight() { return theme.scaledInt(LayersView.kRulerHeight); }
   static baseHeight() { return theme.scaledInt(LayersView.kBaseHeight); }
   static defaultLaneHeight() { return Math.max(LayersView.kLaneHeight, theme.scaledInt(LayersView.kLaneHeight)); }
+  static tallLaneHeight() { return Math.max(LayersView.kTallLaneHeight, theme.scaledInt(LayersView.kTallLaneHeight)); }
   static clipboard = null;
 
   static colourFor(m) {
@@ -219,7 +224,7 @@ export class LayersView extends Component {
     this.hoverSourceId = 0; // the layer whose source button is under the mouse
     this.hoverLimit = false; // over a range limit (they light up)
     this.lastMousePos = new Point(-1, -1); this.deletedPointHere = false;
-    this.readoutPos = new Point(); this.readoutHeight = 0; // the value under the mouse while a curve is drawn
+    this.readoutPos = new Point(); this.readoutHeight = 0; this.readoutFrame = 0; // where the mouse is while a curve is drawn
     this.dropTarget = newDropTarget();
     this.onLayerCountChanged = null;
 
@@ -302,9 +307,11 @@ export class LayersView extends Component {
       const mode = doc.state.mode;
       const lib = Library.instance();
       {
-        const base = newLane({ kind: LaneKind.Base, nodeId: stack.baseId });
+        const base = newLane({ kind: LaneKind.Base, nodeId: stack.baseId, topId: stack.hasLayers() ? stack.topId : 0 });
         const n = doc.findAnywhere(stack.baseId);
         if (n) { base.label = n.kind === NodeKind.Empty ? 'silence' : shortText(n, 40); base.selected = containsId(n, selected); }
+        base.baseOnly = selected === stack.baseId;
+        base.withLayers = base.topId !== 0 && selected === base.topId;
         this.lanes.push(base);
       }
       for (const id of stack.layerIds) {
@@ -358,7 +365,19 @@ export class LayersView extends Component {
     for (const l of this.lanes) if (l.kind === LaneKind.Layer && i++ === layerIndex) return l.area;
     return new Rectangle();
   }
+  /** The n-th layer's expand button, in this component; empty if there is none. For tests. */
+  layerExpandButton(layerIndex) {
+    let i = 0;
+    for (const l of this.lanes) if (l.kind === LaneKind.Layer && i++ === layerIndex) return l.expandButton;
+    return new Rectangle();
+  }
   baseLaneBounds() { const l = this.lanes.find((x) => x.kind === LaneKind.Base); return l ? l.bounds : new Rectangle(); }
+  /** The base lane's preview buttons (Base only, or the base with every layer), shown while the base or the
+      whole stack is selected; empty when they aren't shown. For tests. */
+  basePreviewButton(withLayers) {
+    const l = this.lanes.find((x) => x.kind === LaneKind.Base);
+    return l ? (withLayers ? l.mixButton : l.soloButton) : new Rectangle();
+  }
   layerHeaderBounds(layerIndex) {
     let i = 0;
     for (const l of this.lanes) if (l.kind === LaneKind.Layer && i++ === layerIndex) return l.header;
@@ -390,6 +409,15 @@ export class LayersView extends Component {
     const defH = LayersView.defaultLaneHeight();
     const h = this.proc.uiLaneHeights.get(l.heightKey());
     return h !== undefined ? jlimit(defH, LayersView.kMaxLaneHeight, h) : defH;
+  }
+
+  /** Whether a lane is taller than the default (its expand button is lit). */
+  isTall(l) { return this.laneHeight(l) > LayersView.defaultLaneHeight(); }
+
+  /** Expands a lane to tallLaneHeight(), or back to the default. */
+  toggleTall(l) {
+    const key = l.heightKey();
+    this.setLaneHeight(key, this.isTall(l) ? LayersView.defaultLaneHeight() : LayersView.tallLaneHeight());
   }
 
   setLaneHeight(key, height) {
@@ -471,11 +499,20 @@ export class LayersView extends Component {
         l.highLabel = limitBox(l.curve.range.high, true);
         l.lowLabel = limitBox(l.curve.range.low, false);
       }
-      l.actionButton = new Rectangle();
+      l.actionButton = new Rectangle(); l.soloButton = new Rectangle(); l.mixButton = new Rectangle();
       if (l.kind === LaneKind.Base && hasLayers) {
-        const w = Math.min(theme.scaledInt(170), l.area.w);
-        const ah = Math.min(l.area.h, theme.scaledInt(24));
-        l.actionButton = l.area.withSizeKeepingCentre(w, ah).withX(l.area.getRight() - w);
+        // Make layer at the right; while the base (or the whole stack) is selected, the preview buttons at the left.
+        const strip = l.area.withTrimmedRight(theme.scaledInt(8));
+        const ah = Math.min(strip.h, theme.scaledInt(26));
+        const aw = Math.min(theme.scaledInt(130), strip.w);
+        l.actionButton = strip.removeFromRight(aw).withSizeKeepingCentre(aw, ah);
+        if (l.selected || l.withLayers) {
+          strip.removeFromRight(8);
+          const bw = Math.max(0, Math.min(theme.scaledInt(130), Math.trunc((strip.w - 6) / 2)));
+          l.soloButton = strip.removeFromLeft(bw).withSizeKeepingCentre(bw, ah);
+          strip.removeFromLeft(6);
+          l.mixButton = strip.removeFromLeft(bw).withSizeKeepingCentre(bw, ah);
+        }
       }
     }
   }
@@ -634,8 +671,20 @@ export class LayersView extends Component {
     g.setColour(theme.textFaint);
     g.setFont(theme.font(11.5));
     const hasLayers = !l.actionButton.isEmpty();
-    g.drawText(hasLayers ? 'base, under all layers' : 'full wavetable',
-      a.withTrimmedRight(l.actionButton.isEmpty() ? 0 : l.actionButton.w + 8), Justification.centredLeft, true);
+    if (!l.soloButton.isEmpty()) {
+      // What the preview shows: the base alone, or the base with every layer applied.
+      for (const all of [false, true]) {
+        const box = all ? l.mixButton : l.soloButton;
+        const lit = all ? l.withLayers : l.baseOnly;
+        drawSmallButton(g, box, lit, theme.accentBlue);
+        g.setColour(lit ? theme.text : theme.textDim);
+        g.setFont(theme.font(12, lit));
+        g.drawText(all ? 'Base + layers' : 'Base only', box, Justification.centred, true);
+      }
+    } else {
+      g.drawText(hasLayers ? 'base, under all layers' : 'full wavetable',
+        a.withTrimmedRight(l.actionButton.isEmpty() ? 0 : l.actionButton.w + 16), Justification.centredLeft, true);
+    }
     if (!l.actionButton.isEmpty()) {
       drawSmallButton(g, l.actionButton, false, theme.accent);
       g.setColour(theme.textDim);
@@ -707,7 +756,7 @@ export class LayersView extends Component {
       drawSmallButton(g, l.removeButton, false, theme.danger);
       drawCross(g, l.removeButton, theme.textDim);
     }
-    const tall = l.bounds.h > LayersView.kLaneHeight;
+    const tall = l.bounds.h > LayersView.defaultLaneHeight();
     if (!l.expandButton.isEmpty()) {
       drawSmallButton(g, l.expandButton, tall, theme.accentBlue);
       drawExpandArrows(g, l.expandButton, tall, tall ? theme.accentBlue : theme.textDim);
@@ -721,7 +770,7 @@ export class LayersView extends Component {
       for (let i = 0; i <= steps; ++i) {
         const v = i / steps;
         const y = bottom - v * (bottom - top);
-        if (y < l.bounds.y + LayersView.kLaneHeight - 4) continue;
+        if (y < l.bounds.y + LayersView.defaultLaneHeight() - 4) continue;
         g.drawText(curveValueText(l.curve.range, l.curve.range.valueAt(v)), new Rectangle(column.x, y - 6, column.w, 12), Justification.centredRight, false);
       }
     }
@@ -850,9 +899,9 @@ export class LayersView extends Component {
       }
     }
 
-    // The value under the mouse while drawing.
+    // Where the mouse is while drawing: the frame and the value.
     if (editing && (this.drag === Drag.Paint || this.drag === Drag.Line || this.drag === Drag.Point)) {
-      const text = curveValueText(range, range.valueAt(this.readoutHeight));
+      const text = 'frame ' + fixed2(this.readoutFrame) + '  \u00b7  ' + curveValueText(range, range.valueAt(this.readoutHeight));
       const font = theme.font(11, true);
       const w = Math.ceil(font.getStringWidthFloat(text)) + 12;
       const h = theme.scaledInt(16);
@@ -911,8 +960,9 @@ export class LayersView extends Component {
       else if (l.upButton.contains(p)) { cursor = H; tip = 'Move earlier'; }
       else if (l.downButton.contains(p)) { cursor = H; tip = 'Move later'; }
       else if (l.removeButton.contains(p)) { cursor = H; tip = l.kind === LaneKind.Automation ? 'Remove automation (Del)' : 'Remove (Del)'; }
-      else if (l.expandButton.contains(p)) { cursor = H; tip = l.bounds.h > LayersView.kLaneHeight ? 'Collapse lane' : 'Expand lane'; }
+      else if (l.expandButton.contains(p)) { cursor = H; tip = this.isTall(l) ? 'Collapse lane' : 'Expand lane'; }
       else if (l.actionButton.contains(p)) { cursor = H; tip = 'Convert base to layer'; }
+      else if (l.soloButton.contains(p) || l.mixButton.contains(p)) { cursor = H; tip = l.soloButton.contains(p) ? 'Preview the base alone' : 'Preview the base with every layer'; }
       else if (l.kind === LaneKind.Base) { cursor = H; tip = 'Base'; }
       else if (l.kind === LaneKind.Automation) tip = l.removable ? 'Automation' : 'Curve';
     }
@@ -1039,7 +1089,7 @@ export class LayersView extends Component {
       return;
     }
     if (lane.expandButton.contains(p)) {
-      this.setLaneHeight(lane.heightKey(), this.laneHeight(lane) > LayersView.kLaneHeight ? LayersView.kLaneHeight : LayersView.kTallLaneHeight);
+      this.toggleTall(lane);
       return;
     }
     if (lane.highLabel.contains(p) || lane.lowLabel.contains(p)) { this.editRange(lane); return; }
@@ -1055,7 +1105,8 @@ export class LayersView extends Component {
     }
     if (lane.kind === LaneKind.Base) {
       if (lane.actionButton.contains(p)) proc.layerTheBase(lane.nodeId);
-      else proc.select(lane.nodeId);
+      else if (lane.mixButton.contains(p)) proc.select(lane.topId);
+      else proc.select(lane.nodeId); // Base only, or anywhere else on the lane
       return;
     }
     if (!lane.area.contains(p)) { proc.select(lane.nodeId); return; }
@@ -1070,6 +1121,7 @@ export class LayersView extends Component {
     const point = this.pointAt(lane, p);
     this.readoutPos = p;
     this.readoutHeight = point >= 0 ? lane.curve.points[point].y : v;
+    this.readoutFrame = point >= 0 ? lane.curve.points[point].x : f;
     if (e.mods.isCommandDown() && !e.mods.isShiftDown()) {
       this.drag = Drag.Erase;
       this.eraseFrom = this.eraseTo = this.eraseAt = f;
@@ -1169,6 +1221,7 @@ export class LayersView extends Component {
     if (snap && this.drag !== Drag.Paint) { f = this.snapFrame(f); v = this.snapValue(lane, v); }
     this.readoutPos = e.getPosition();
     this.readoutHeight = this.drag === Drag.Paint && this.strokeSnapped ? this.snapValue(lane, v) : v;
+    this.readoutFrame = f;
     switch (this.drag) {
       case Drag.Point: {
         const c = this.strokeStart.clone();
@@ -1178,6 +1231,7 @@ export class LayersView extends Component {
         const lo = i > 0 ? pts[i - 1].x + 0.001 : 0;
         const hi = i + 1 < pts.length ? pts[i + 1].x - 0.001 : 1;
         pts[i] = new CurvePoint(jlimit(lo, Math.max(lo, hi), f), v);
+        this.readoutFrame = pts[i].x;
         proc.updateCurveEdit(c);
         break;
       }
@@ -1235,7 +1289,7 @@ export class LayersView extends Component {
     if (was === Drag.Erase || e.mods.isCommandDown()) return;
     const p = e.getPosition();
     const r = this.resizeHandleAt(p);
-    if (r) { this.setLaneHeight(r.heightKey(), LayersView.kLaneHeight); return; }
+    if (r) { this.setLaneHeight(r.heightKey(), LayersView.defaultLaneHeight()); return; }
     const lane = this.laneAt(p);
     if (!lane) return;
     if (lane.area.contains(p) && lane.curveId !== 0) {
@@ -1419,7 +1473,7 @@ export class LayersView extends Component {
       m.addItem(kLater, 'Apply later');
       m.addItem(kSelect, 'Select in tree');
       m.addItem(kSelectSource, 'Select source in tree', !lane.blank);
-      m.addItem(kTaller, 'Expand lane', true, this.laneHeight(lane) > LayersView.kLaneHeight);
+      m.addItem(kTaller, 'Expand lane', true, this.isTall(lane));
       const start = new PopupMenu();
       const startNow = this.proc.uiNewLayerStart;
       start.addItem(kStartEverywhere, 'Everywhere', true, startNow === 0);
@@ -1434,7 +1488,7 @@ export class LayersView extends Component {
     } else if (lane.kind === LaneKind.Automation) {
       m.addSectionHeader('Automation');
       m.addItem(kSelect, 'Select in tree');
-      m.addItem(kTaller, 'Expand lane', true, this.laneHeight(lane) > LayersView.kLaneHeight);
+      m.addItem(kTaller, 'Expand lane', true, this.isTall(lane));
       if (lane.removable) {
         m.addSeparator();
         m.addItem(kRemoveAutomation, 'Remove automation  (Del)');
@@ -1495,7 +1549,7 @@ export class LayersView extends Component {
       else if (r === kCutLayer) this.cutLayer(l.nodeId);
       else if (r === kPasteLayer) this.pasteLayer(l.nodeId);
       else if (r === kGiveCurve) proc.layerTheBase(l.nodeId);
-      else if (r === kTaller) this.setLaneHeight(l.heightKey(), this.laneHeight(l) > LayersView.kLaneHeight ? LayersView.kLaneHeight : LayersView.kTallLaneHeight);
+      else if (r === kTaller) this.toggleTall(l);
     });
   }
 

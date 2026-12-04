@@ -96,6 +96,14 @@ export function strengthCurveNode(layer) {
   return layer.children[2].isCurve() ? layer.children[2] : null;
 }
 
+/** The drawing the harmonic editor edits while n is selected: n itself when it is a drawn node, or a layer's
+    source when that is one (so a layer's harmonics can be drawn with the layer selected); else null. */
+export function drawnNodeToEdit(n) {
+  if (n.isDrawn()) return n;
+  if (isLayer(n) && n.children.length > 1 && n.children[1] && n.children[1].isDrawn()) return n.children[1];
+  return null;
+}
+
 export function makeCurveNode(curve) {
   const n = makeVariable('curve');
   n.curve = curve.clone();

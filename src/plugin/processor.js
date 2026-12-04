@@ -620,9 +620,11 @@ export class FD2Processor {
   }
 
   // ---- Harmonic drawing ----------------------------------------------------------
+  /** The drawing the harmonic editor edits: the selected node when it is a 'drawn' node, or the selected layer's
+      source when that is one (see drawnNodeToEdit); else null. */
   selectedDrawnNode() {
     const n = this.doc.selectedNode();
-    return n && n.isDrawn() ? n : null;
+    return n ? Layers.drawnNodeToEdit(n) : null;
   }
 
   beginDrawing(channel = HarmonicChannel.Levels) {
@@ -682,9 +684,10 @@ export class FD2Processor {
   applyHarmonicOperation(channel, op, tick, seed, count = kDrawnHarmonics) {
     const phases = channel === HarmonicChannel.Phases;
     this.edit((d) => {
-      let n = d.selectedNode();
+      let n = d.selectedNode() ? Layers.drawnNodeToEdit(d.selectedNode()) : null;
+      const keep = d.state.selectedId; // a layer stays selected when its drawing changes
       let added = false;
-      if (!n || !n.isDrawn()) {
+      if (!n) {
         if (phases || !harmonicOpGenerates(op)) return EditResult.none('No drawn node selected');
         n = this.addDrawnNode();
         added = true;
@@ -692,7 +695,7 @@ export class FD2Processor {
       if (!applyHarmonicOpToNode(n, op, channel, tick, seed, count))
         return EditResult.none(phases ? "The phases didn't change." : "The drawing didn't change.");
       if (added) this.fireTip('drawn');
-      return EditResult.done(n.id, added ? 'Added drawn node' : phases ? 'Phases updated' : 'Drawing updated');
+      return EditResult.done(added ? n.id : keep, added ? 'Added drawn node' : phases ? 'Phases updated' : 'Drawing updated');
     });
   }
 
@@ -712,24 +715,23 @@ export class FD2Processor {
   setDrawnHarmonics(harmonics) {
     const levels = new Array(kDrawnHarmonics).fill(0);
     for (const h of harmonics) if (h >= 1 && h <= kDrawnHarmonics) levels[h - 1] = 1;
-    const sel = this.doc.selectedNode();
-    if (!sel || !sel.isDrawn()) { this.addDrawnNodeWith(levels, []); return; }
+    if (!this.selectedDrawnNode()) { this.addDrawnNodeWith(levels, []); return; }
     this.edit((d) => {
-      const n = d.selectedNode();
+      const n = Layers.drawnNodeToEdit(d.selectedNode());
       n.levels = levels;
       n.partialLevels = new Map();
-      return EditResult.done(n.id, 'Harmonics set');
+      return EditResult.done(d.state.selectedId, 'Harmonics set');
     });
   }
 
   clearDrawn() {
     this.edit((d) => {
-      const n = d.selectedNode();
-      if (!n || !n.isDrawn()) return EditResult.none('No drawn node selected');
+      const n = d.selectedNode() ? Layers.drawnNodeToEdit(d.selectedNode()) : null;
+      if (!n) return EditResult.none('No drawn node selected');
       if (!hasDrawnLevels(n)) return EditResult.none('Nothing drawn');
       n.levels = [];
       n.partialLevels = new Map();
-      return EditResult.done(n.id, 'Drawing cleared');
+      return EditResult.done(d.state.selectedId, 'Drawing cleared');
     });
   }
 
