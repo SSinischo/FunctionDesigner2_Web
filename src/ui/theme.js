@@ -118,14 +118,14 @@ const defs = [
     { knob: Knob.Cap, panels: Panels.Raised, trace: Trace.Line, tint: Tint.Level, screen: 0xff15171a,
       data: [0xff5fbf8a, 0xff8fcc6a, 0xffc8cc5a, 0xffe5b045, 0xffe58a3c, 0xffe0603a] }),
   def('nocturne', 'Nocturne', 'Sunrise, soft cards, pins',
-    [0xff15121a, 0xff1d1922, 0xff26212b, 0xff372f3c, 0xfff3e9e2, 0xffab9fa5, 0xff716771,
-      0xffffaa4c, 0xffff6f86, 0xffb0b2f2, 0xff1a1216, 0xffffd166, 0xffff4d4d, 0xffffaa4c,
-      0xffff6f86, 0xffe8c98e, 0xffb5a6e0, 0xffd9cfc9, 0xff716771, 0xffebe3dc, 0xff17131a, 0xff716771],
+    [0xff050505, 0xff0c0c0d, 0xff161617, 0xff2a2a2c, 0xffebebec, 0xffa2a2a6, 0xff6c6c71,
+      0xffffb85e, 0xffec7f8f, 0xffb0b2ec, 0xff140f0a, 0xffffd36e, 0xffff5252, 0xffffb85e,
+      0xffec7f8f, 0xffe6cb94, 0xffb5a8dc, 0xffd2d2d4, 0xff6c6c71, 0xffe2e2e2, 0xff121213, 0xff6c6c71],
     [0xffdcbc84, 0xffd99a86, 0xffd49ab4, 0xffaec792, 0xff8cc3cc, 0xffaba6dc, 0xffc8a6d6, 0xff8fc6b8, 0xffb8acdc, 0xff92cbc4, 0xffa9aebb, 0xff9aaee0, 0xffaac6e0],
     false, Corner.Round, 1.6, 0.2, 0.0, false, false, Grid.Dots, Bars.Pins, 0.12, false,
     'SpaceGrotesk', 'SpaceGroteskSemiBold', 'FiraCode', 1.1, 1.04,
-    { knob: Knob.Arc, panels: Panels.Cards, trace: Trace.Fill, tint: Tint.Level, screen: 0xff110e14,
-      data: [0xff8a4a6c, 0xffc2597a, 0xffff6f86, 0xffff8c66, 0xffffaa4c, 0xffffd27f], customColours: true,
+    { knob: Knob.Arc, panels: Panels.Cards, trace: Trace.Fill, tint: Tint.Level, screen: 0xff070707,
+      data: [0xff7d5a69, 0xffb56b7a, 0xffec7f8f, 0xfff49870, 0xffffb85e, 0xffffd690], customColours: true,
       secondControls: true, details: true }),
 ];
 
@@ -669,16 +669,26 @@ export function drawTrace(g, cycle, d, colour) {
   strokeGlow(g, main, colour, 2, 1);
 }
 
-/** A machined edge: a faint light along the top of a card, fading out towards its corners. */
+/** A machined edge: a faint line of the main colour along the top of a card, fading out towards its corners. */
 function drawLitEdge(g, r, radius) {
   const inset = Math.min(r.w * 0.25, radius * style.radiusScale);
   const line = new Rectangle(r.x + inset, r.y + 1, r.w - inset * 2, 1);
   if (line.w < 8) return;
-  const lit = Colours.white.withAlpha(style.light ? 0.5 : 0.07);
+  const lit = accent.withAlpha(0.16);
   const grad = new ColourGradient(lit.withAlpha(0), line.x, 0, lit.withAlpha(0), line.getRight(), 0, false);
   grad.addColour(0.2, lit); grad.addColour(0.8, lit);
   g.setGradientFill(grad);
   g.fillRect(line);
+}
+
+/** A faint shine of the main colour washing down from the top of a card, as if lit from above. */
+function drawShine(g, r, radius) {
+  g.saveState();
+  g.reduceClipRegion(boxPath(r, radius));
+  const h = Math.min(r.h * 0.7, 90);
+  g.setGradientFill(new ColourGradient(accent.withAlpha(0.06), 0, r.y, accent.withAlpha(0), 0, r.y + h, false));
+  g.fillRect(r.withHeight(h));
+  g.restoreState();
 }
 
 export function drawPanel(g, bounds, edges = 0) {
@@ -690,6 +700,7 @@ export function drawPanel(g, bounds, edges = 0) {
       const card = r.reduced(2.5);
       g.setColour(Colours.black.withAlpha(style.light ? 0.06 : 0.3)); fillBox(g, card.translated(0, 1.5), 9);
       g.setColour(panel); fillBox(g, card, 9);
+      if (style.details) drawShine(g, card, 9);
       g.setColour(outline.withAlpha(0.55)); strokeBox(g, card.reduced(0.5), 9, 1);
       if (style.details) drawLitEdge(g, card, 9);
       break;
