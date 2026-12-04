@@ -459,20 +459,57 @@ export class FD2Processor {
     });
   }
 
+  /** Loads a template as one undo step. A whole sound (see Template) also resets the synth and applies its settings. */
   loadTemplate(t) {
     const parsed = parseFormula(t.formula);
     if (!parsed.ok()) return;
+
+    // A whole sound starts from every synth knob at its default (the knob slots are set below).
+    if (t.isWholeSound()) {
+      for (const def of this.params.defs) this.params.set(def.id, def.defaultValue);
+      for (const s of t.synth) this.params.set(s.id, s.value);
+      for (let i = 0; i < t.routes.length && i < kNumFrameRoutes; ++i) {
+        this.params.set(ids.frameRouteTarget(i), frameTargetForParam(t.routes[i].target));
+        this.params.set(ids.frameRouteAmount(i), t.routes[i].amount);
+      }
+    }
+
     this.edit((d) => {
       d.state.root = parsed.root;
       d.state.mode = t.mode;
+
       if (t.drawn.length) setAllDrawings(d.state.root, t.drawn);
+      const drawn = drawnNodes(d.state.root);
+      for (let i = 0; i < drawn.length && i < t.drawings.length; ++i) drawn[i].levels = t.drawings[i].slice();
+
       const curves = curveNodes(d.state.root);
       curves.forEach((c, i) => { c.curve = i < t.curves.length ? t.curves[i].clone() : Curve.full(); });
-      for (let i = 0; i < kNumParamSlots; ++i)
-        if (d.state.slots[i].inUse() && !d.paramUsedInTree(d.state.slots[i].name)) d.state.slots[i] = new ParamSlot();
-      d.axis3D = 'frame';
+
+      // Its sketches replace yours; a template without any leaves yours alone.
+      if (t.sketches.length) {
+        d.state.sketches = [];
+        for (const text of t.sketches) {
+          const sketch = parseFormula(text);
+          if (sketch.ok()) d.state.sketches.push(sketch.root);
+        }
+      }
+
+      // A template is a fresh start: its knobs take the first slots, and any other name it uses gets one as it binds.
+      d.state.slots = d.state.slots.map(() => new ParamSlot());
+      for (let i = 0; i < t.knobs.length && i < d.state.slots.length; ++i) {
+        const k = t.knobs[i], s = d.state.slots[i];
+        s.name = k.name; s.minValue = k.minValue; s.maxValue = k.maxValue; s.wheelDepth = k.wheelDepth;
+      }
+      d.axis3D = t.axis3D;
+
+      // A whole sound's levels were set with Safe output on.
+      if (t.isWholeSound()) d.state.safeOutput = true;
+
       return EditResult.done(parsed.root.id, "Loaded '" + t.name + "': " + t.note);
     });
+
+    for (let i = 0; i < t.knobs.length && i < kNumParamSlots; ++i)
+      this.setSlotNormalized(i, this.doc.state.slots[i].toNormalized(t.knobs[i].value));
   }
 
   setMode(m) {

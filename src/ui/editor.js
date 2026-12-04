@@ -12,7 +12,6 @@ import { FD2Processor } from '../plugin/processor.js';
 import { ids } from '../plugin/parameters.js';
 import { HarmonicChannel } from '../core/harmonicops.js';
 import { templates } from '../core/templates.js';
-import { Mode } from '../core/types.js';
 import { ImportMode, ImportSettings } from '../core/sample.js';
 import { TopBar, FoldTab, Splitter } from './small.js';
 import { FormulaBar } from './formulabar.js';
@@ -495,8 +494,8 @@ export class FD2Editor extends Component {
 
   showMainMenu(anchor) {
     const kUndo = 1, kRedo = 2, kInit = 10, kOpen = 20, kSave = 21, kSaveAs = 22, kSaveInit = 30, kResetInit = 31;
-    const kShowFormula = 40, kFoldFormula = 41, kShowSynth = 42, kShowKeyboard = 43, kUiScale = 58, kColours = 59, kTheme = 60, kTemplate = 100;
-    const kImport = 200, kImportSketch = 300;
+    const kShowFormula = 40, kFoldFormula = 41, kShowSynth = 42, kShowKeyboard = 43, kUiScale = 58, kColours = 59, kTheme = 60;
+    const kImport = 200, kImportSketch = 300, kTemplate = 1000;
     const proc = this.proc;
     const doc = proc.document();
     const m = new PopupMenu();
@@ -505,12 +504,16 @@ export class FD2Editor extends Component {
     m.addSeparator();
     const customInit = FD2Processor.hasCustomInitPatch();
     m.addItem(kInit, customInit ? 'New (custom init)' : 'New');
+    // One submenu per category, in the order the categories first appear.
     const templateMenu = new PopupMenu();
     const list = templates();
-    list.forEach((t, i) => {
-      if (i === 0 || t.mode !== list[i - 1].mode) templateMenu.addSectionHeader(t.mode === Mode.Spectral ? 'Spectral' : 'Waveform');
-      templateMenu.addItem(kTemplate + i, t.name);
-    });
+    const categories = [];
+    for (const t of list) if (!categories.includes(t.category)) categories.push(t.category);
+    for (const category of categories) {
+      const sub = new PopupMenu();
+      list.forEach((t, i) => { if (t.category === category) sub.addItem(kTemplate + i, t.name); });
+      templateMenu.addSubMenu(category, sub);
+    }
     m.addSubMenu('New from template', templateMenu);
     m.addSeparator();
     const current = proc.currentPatchFile();
