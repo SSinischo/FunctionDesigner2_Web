@@ -73,6 +73,7 @@ export class TreeEditor extends Component {
     this.showThumbnails = false;
     this.availableWidth = 600; this.minimumHeight = 200;
     this.lastSelection = 0;
+    this.newSketchSelected = false; // in place of the selected node: Ctrl+V pastes into a new sketch
     this.mouseDownId = 0; this.dragStarted = false;
     this.numberDownId = 0; this.numberDragging = false; this.numberDragFine = false; this.numberDragAnchor = 0; this.numberDragAnchorY = 0;
     this.hoverId = 0;
@@ -93,7 +94,11 @@ export class TreeEditor extends Component {
   documentChanged() {
     this.rebuild();
     const sel = this.proc.document().state.selectedId;
-    if (sel !== this.lastSelection) { this.lastSelection = sel; this.scrollToSelection(); }
+    if (sel !== this.lastSelection) {
+      this.newSketchSelected = false; // whatever changed the selection (a paste included) shows it again
+      this.lastSelection = sel;
+      this.scrollToSelection();
+    }
   }
   renderUpdated() { if (!this.inlineEditor) this.rebuild(); else if (this.showThumbnails) this.repaint(); }
 
@@ -226,6 +231,14 @@ export class TreeEditor extends Component {
     return new Rectangle();
   }
 
+  // "New sketch" selected: only the tree de-selects. The node selected before stays the document's
+  // selection, so it is still what plays and shows elsewhere.
+  setNewSketchSelected(on) {
+    if (on) this.lastSelection = this.proc.document().state.selectedId; // so only a change from here on ends it
+    this.newSketchSelected = on;
+    this.repaint();
+  }
+
   scrollToSelection() {
     const viewport = this.findParentComponentOfClass(Viewport);
     const b = this.boundsFor(this.proc.document().state.selectedId);
@@ -240,7 +253,7 @@ export class TreeEditor extends Component {
   paint(g) {
     g.fillAll(theme.background);
     const doc = this.proc.document();
-    const selected = doc.state.selectedId;
+    const selected = this.newSketchSelected ? 0 : doc.state.selectedId;
     const result = this.proc.latestRender();
     const frame = result ? result.frameIndex(this.currentFrame()) : 0;
 
@@ -265,7 +278,8 @@ export class TreeEditor extends Component {
         if (drop) { g.setColour(theme.accentBlue.withAlpha(0.15)); theme.fillBox(g, rect, 5); }
         g.setColour(drop ? theme.accentBlue : theme.outline.brighter(0.3));
         dashedBox(g, rect, 5, [5, 4]);
-        g.setColour(drop ? theme.accentBlue : theme.textFaint);
+        if (this.newSketchSelected) { g.setColour(theme.selection); theme.strokeBox(g, rect.reduced(0.5), 5, 1.5); }
+        g.setColour(drop ? theme.accentBlue : this.newSketchSelected ? theme.text : theme.textFaint);
         g.setFont(theme.font(13.5));
         g.drawText(r.title, r.bounds, Justification.centred, true);
         continue;
@@ -373,16 +387,23 @@ export class TreeEditor extends Component {
     const tog = { on: false };
     const id = this.idAt(e.getPosition(), tog);
     this.dragStarted = false; this.mouseDownId = 0; this.numberDownId = 0;
-    if (id === 0 || id === kNewSketchId) return;
+    // "New sketch", and the blank area under it.
+    if (id === kNewSketchId || (id === 0 && this.rows.length && e.getPosition().y >= this.rows[this.rows.length - 1].bounds.y)) {
+      this.setNewSketchSelected(true);
+      if (e.mods.isPopupMenu()) this.showNewSketchMenu();
+      return;
+    }
+    if (id === 0) return;
     if (tog.on) { this.proc.toggleCollapsed(id); return; }
     this.mouseDownId = id;
-    if (e.mods.isPopupMenu()) { this.proc.select(id); this.mouseDownId = 0; this.showContextMenu(id); return; }
+    if (e.mods.isPopupMenu()) { this.setNewSketchSelected(false); this.proc.select(id); this.mouseDownId = 0; this.showContextMenu(id); return; }
     if (this.numberValueAt(e.getPosition()) === id) {
       // Pressing or dragging a constant leaves the selection as it is, so the views keep
       // showing what was active. A plain click selects the constant on release.
       this.numberDownId = id;
       return;
     }
+    this.setNewSketchSelected(false);
     this.proc.select(id);
   }
 
@@ -443,7 +464,7 @@ export class TreeEditor extends Component {
     const clickedNumber = this.numberDownId;
     const plainNumberClick = clickedNumber !== 0 && !this.numberDragging && !this.dragStarted;
     if (this.numberDragging) { this.numberDragging = false; this.proc.endNumberDrag(); }
-    if (plainNumberClick) this.proc.select(clickedNumber);
+    if (plainNumberClick) { this.setNewSketchSelected(false); this.proc.select(clickedNumber); }
     this.numberDownId = 0; this.mouseDownId = 0; this.dragStarted = false;
   }
 
@@ -467,7 +488,7 @@ export class TreeEditor extends Component {
     const p = this.getMouseXYRelative();
     const row = this.rowAt(p);
     if (row) {
-      if (row.type === 'newSketch') return 'Drop a block or node to start a sketch';
+      if (row.type === 'newSketch') return 'Drop or paste to start a sketch';
       if (row.type === 'header') return row.tree < 0 ? 'Formula' : 'Sketch (muted). Drag onto the formula to combine.';
     }
     const id = this.idAt(p);
@@ -498,6 +519,16 @@ export class TreeEditor extends Component {
     const sel = doc.state.selectedId;
     const mods = key.getModifiers();
     const code = key.getKeyCode();
+    // With "New sketch" selected, keys that act on a node have none to act on.
+    if (this.newSketchSelected) {
+      if (mods.isCommandDown() && code === 86) { this.pasteOverSelection(); return true; }
+      if (code === KeyPress.upKey && this.order.length) { // back up into the tree
+        this.setNewSketchSelected(false);
+        this.proc.select(this.order[this.order.length - 1]);
+        this.scrollToSelection();
+      }
+      return code === KeyPress.upKey || code === KeyPress.downKey || code === KeyPress.deleteKey || code === KeyPress.backspaceKey;
+    }
     if (code === KeyPress.upKey) { this.moveSelection(-1); return true; }
     if (code === KeyPress.downKey) { this.moveSelection(1); return true; }
     if (code === KeyPress.leftKey) {
@@ -539,12 +570,20 @@ export class TreeEditor extends Component {
   }
 
   async pasteOverSelection() {
+    const toNewSketch = this.newSketchSelected; // as it was when asked: reading the clipboard can wait
     // An unreadable clipboard (no permission) gives '': the last copy is pasted.
     let text = '';
     try { text = await navigator.clipboard.readText(); } catch { /* fall back to the last copy */ }
     const { node, error } = nodeFromClipboard(text);
     if (!node) { this.proc.setStatus('Paste failed: ' + error); return; }
-    this.proc.applyItem(0, InsertItem.fromSnippet(node), false);
+    if (toNewSketch) this.proc.newSketch(node, 'Pasted into a new sketch'); // which selects it
+    else this.proc.applyItem(0, InsertItem.fromSnippet(node), false);
+  }
+
+  showNewSketchMenu() {
+    const m = new PopupMenu();
+    m.addItem(1, 'Paste   (Ctrl+V)');
+    m.showMenuAsync(new PopupMenuOptions(), (result) => { if (result === 1) this.pasteOverSelection(); });
   }
 
   startInlineEdit(id) {
