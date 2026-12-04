@@ -23,6 +23,21 @@ export const positionText = (tick) => String(tick / kHarmonicTicks);
 export const stepText = (step) => (step >= kHarmonicTicks ? step / kHarmonicTicks + 'x' : '1/' + kHarmonicTicks / step + 'x');
 
 /** The loudest harmonic in the whole wavetable: the view's full height, so moving the frame shows real level changes. */
+/** The line under the legend: it takes a second line only when it needs one, leaving the help below its room. */
+function drawStateLine(g, labels, text) {
+  const wraps = labels.h >= theme.scaledInt(26) && g.getCurrentFont().getStringWidthFloat(text) * 0.85 > labels.w;
+  g.drawFittedText(text, labels.removeFromTop(Math.min(labels.h, theme.scaledInt(wraps ? 28 : 14))), Justification.topLeft, wraps ? 2 : 1, 0.85);
+}
+
+/** The help at the bottom of the labels: only the lines that fit whole. */
+function drawHelpLines(g, labels, lines) {
+  const lineHeight = theme.scaledInt(11);
+  for (const line of lines) {
+    if (labels.h < lineHeight) break;
+    g.drawFittedText(line, labels.removeFromTop(lineHeight), Justification.centredLeft, 1, 0.85);
+  }
+}
+
 function viewPeak(r) {
   let peak = 1.0e-9;
   const n = Math.min(r.viewHarmonics.length, r.numFrames * kViewHarmonics);
@@ -95,8 +110,8 @@ export class HarmonicsView extends Component {
     this.hoverBar = -1; this.hoverValue = '';
     this.evenOnly = false; this.oddOnly = false; this.snapQuarters = false; this.scaleByHarmonic = false;
     this.onCollapsedChanged = null;
-    this.setTooltip(this.isPhaseView() ? 'Harmonic phase (0-360 deg). Green: formula. Orange: selected drawn node. Wheel: scroll. Ctrl+wheel: grid.'
-      : 'Harmonic levels. Green: formula. Orange: selected drawn node. Wheel: scroll. Ctrl+wheel: grid.');
+    this.setTooltip(this.isPhaseView() ? 'Harmonic phase (0-360 deg): formula, or the selected drawn node. Wheel: scroll. Ctrl+wheel: grid.'
+      : 'Harmonic levels: formula, or the selected drawn node. Wheel: scroll. Ctrl+wheel: grid.');
     this.setMouseCursor(MouseCursor.CrosshairCursor);
     this.listener = { renderUpdated: () => this.repaint(), documentChanged: () => this.repaint() };
     proc.addListener(this.listener);
@@ -320,14 +335,11 @@ export class HarmonicsView extends Component {
         g.setColour(theme.textDim);
         let where = 'frame ' + position.toFixed(2);
         if (r && !r.usesFrame) where += ' (all frames alike)';
-        const frameLines = labels.h >= theme.scaledInt(26) ? 2 : 1;
-        g.drawFittedText(where, labels.removeFromTop(Math.min(labels.h, theme.scaledInt(frameLines === 2 ? 28 : 14))), Justification.topLeft, frameLines);
+        drawStateLine(g, labels, where);
       }
-      if (labels.h >= theme.scaledInt(13)) {
-        g.setColour(theme.textFaint);
-        g.setFont(theme.font(10.5));
-        g.drawFittedText('click: copy / draw new\nright-click: options', labels, Justification.topLeft, Math.max(1, Math.trunc(labels.h / Math.max(1, theme.scaledInt(12)))));
-      }
+      g.setColour(theme.textFaint);
+      g.setFont(theme.font(10.5));
+      drawHelpLines(g, labels, ['click: copy / draw new', 'right-click: options']);
     }
     theme.drawPlotBackground(g, this.barsArea.toFloat().expanded(4, 3), 5);
     this.paintGrid(g);
@@ -373,15 +385,11 @@ export class HarmonicsView extends Component {
       if (labels.h >= theme.scaledInt(13)) {
         g.setFont(theme.font(11));
         g.setColour(theme.textDim);
-        const descLines = labels.h >= theme.scaledInt(26) ? 2 : 1;
-        g.drawFittedText(this.isPhaseView() ? '0 to 360' + DEG + ', every frame' : 'same at every frame',
-          labels.removeFromTop(Math.min(labels.h, theme.scaledInt(descLines === 2 ? 28 : 14))), Justification.topLeft, descLines);
+        drawStateLine(g, labels, this.isPhaseView() ? '0 to 360' + DEG + ', every frame' : 'same at every frame');
       }
-      if (labels.h >= theme.scaledInt(13)) {
-        g.setColour(theme.textFaint);
-        g.setFont(theme.font(10.5));
-        g.drawFittedText('drag: draw\nright-click: options', labels, Justification.topLeft, Math.max(1, Math.trunc(labels.h / Math.max(1, theme.scaledInt(12)))));
-      }
+      g.setColour(theme.textFaint);
+      g.setFont(theme.font(10.5));
+      drawHelpLines(g, labels, ['drag: draw', 'right-click: options']);
     }
     const field = this.barsArea.toFloat().expanded(4, 3);
     theme.drawPlotBackground(g, field, 5);

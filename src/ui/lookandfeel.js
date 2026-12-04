@@ -326,10 +326,24 @@ export class LookAndFeel extends LookAndFeelV4 {
 
   drawToggleButton(g, button, over, down) {
     const s = theme.uiScale();
+    const textColour = button.findColour(CI.ToggleButton.textColourId).withMultipliedAlpha(button.isEnabled() ? 1 : 0.5);
+
+    // Tall (and so narrow, see SynthPanel): the tick over its label, which may take two lines.
+    if (button.getHeight() >= theme.scaledInt(40)) {
+      const tick = 15 * s;
+      const textHeight = theme.scaledInt(28), gap = 4;
+      const top = Math.max(0, Math.trunc((button.getHeight() - Math.round(tick) - gap - textHeight) / 2));
+      this.drawTickBox(g, button, (button.getWidth() - tick) * 0.5, top, tick, tick, button.getToggleState(), button.isEnabled(), over, down);
+      g.setColour(textColour);
+      g.setFont(font(11));
+      g.drawFittedText(button.getButtonText(), 0, top + Math.round(tick) + gap, button.getWidth(), textHeight, Justification.centredTop, 2, 0.7);
+      return;
+    }
+
     const fontSize = Math.min(15, button.getHeight() * 0.75 / s);
     const tickWidth = fontSize * s * 1.1;
     this.drawTickBox(g, button, 4, (button.getHeight() - tickWidth) * 0.5, tickWidth, tickWidth, button.getToggleState(), button.isEnabled(), over, down);
-    g.setColour(button.findColour(CI.ToggleButton.textColourId).withMultipliedAlpha(button.isEnabled() ? 1 : 0.5));
+    g.setColour(textColour);
     g.setFont(font(fontSize * 0.88));
     g.drawFittedText(button.getButtonText(), button.getLocalBounds().withTrimmedLeft(Math.round(tickWidth) + 8).withTrimmedRight(2), Justification.centredLeft, 1, 0.9);
   }

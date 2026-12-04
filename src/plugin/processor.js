@@ -1,7 +1,7 @@
 // Port of src/plugin/PluginProcessor.{h,cpp}: owns the document, the parameters, the render worker and the
 // audio thread, and is the UI's editing API. Every editing call is one undoable step.
 import {
-  NodeKind, makeEmpty, makeNumber, makeVariable, makeOperator, makeCall, makeParam, cloneTree, findNode, findSlot, containsId,
+  NodeKind, visitTree, makeEmpty, makeNumber, makeVariable, makeOperator, makeCall, makeParam, cloneTree, findNode, findSlot, containsId,
   drawnNodes, curveNodes, sampleNodes, curvesToString, curvesFromString, setAllDrawings, transferDrawings,
   makeSampleNode, Slot,
 } from '../core/node.js';
@@ -464,9 +464,24 @@ export class FD2Processor {
     const parsed = parseFormula(t.formula);
     if (!parsed.ok()) return;
 
+    // Your sketches stay unless the template brings its own, and so do the knobs they use: same slots, ranges,
+    // mod wheel depths and values. (The template's knobs come first if the slots run out.)
+    const kept = [];
+    if (!t.sketches.length) {
+      const inSketches = new Set();
+      for (const sketch of this.doc.state.sketches)
+        visitTree(sketch, (n) => { if (n.kind === NodeKind.Param) inSketches.add(n.name); });
+      for (const k of t.knobs) inSketches.delete(k.name); // the template's own definition replaces yours
+
+      for (let i = 0; i < kNumParamSlots; ++i)
+        if (inSketches.has(this.doc.state.slots[i].name)) kept.push(i);
+      while (kept.length && kept.length + t.knobs.length > kNumParamSlots) kept.pop();
+    }
+
     // A whole sound starts from every synth knob at its default (the knob slots are set below).
     if (t.isWholeSound()) {
-      for (const def of this.params.defs) this.params.set(def.id, def.defaultValue);
+      const keptKnobs = new Set(kept.map((slot) => ids.slot(slot)));
+      for (const def of this.params.defs) if (!keptKnobs.has(def.id)) this.params.set(def.id, def.defaultValue);
       for (const s of t.synth) this.params.set(s.id, s.value);
       for (let i = 0; i < t.routes.length && i < kNumFrameRoutes; ++i) {
         this.params.set(ids.frameRouteTarget(i), frameTargetForParam(t.routes[i].target));
@@ -494,10 +509,13 @@ export class FD2Processor {
         }
       }
 
-      // A template is a fresh start: its knobs take the first slots, and any other name it uses gets one as it binds.
-      d.state.slots = d.state.slots.map(() => new ParamSlot());
-      for (let i = 0; i < t.knobs.length && i < d.state.slots.length; ++i) {
-        const k = t.knobs[i], s = d.state.slots[i];
+      // A template is a fresh start apart from the kept knobs: its own take the first free slots, and any
+      // other name it uses gets one as it binds.
+      d.state.slots = d.state.slots.map((s, i) => (kept.includes(i) ? s : new ParamSlot()));
+      for (const k of t.knobs) {
+        const free = d.firstFreeSlot();
+        if (free < 0) break;
+        const s = d.state.slots[free];
         s.name = k.name; s.minValue = k.minValue; s.maxValue = k.maxValue; s.wheelDepth = k.wheelDepth;
       }
       d.axis3D = t.axis3D;
@@ -508,8 +526,10 @@ export class FD2Processor {
       return EditResult.done(parsed.root.id, "Loaded '" + t.name + "': " + t.note);
     });
 
-    for (let i = 0; i < t.knobs.length && i < kNumParamSlots; ++i)
-      this.setSlotNormalized(i, this.doc.state.slots[i].toNormalized(t.knobs[i].value));
+    for (const k of t.knobs) {
+      const slot = this.doc.slotIndex(k.name);
+      if (slot >= 0) this.setSlotNormalized(slot, this.doc.state.slots[slot].toNormalized(k.value));
+    }
   }
 
   setMode(m) {

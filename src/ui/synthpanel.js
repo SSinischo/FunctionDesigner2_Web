@@ -219,7 +219,7 @@ export class SynthPanel extends Component {
     group(2, 'Phaser', [K(ids.phaserMix, 'Mix', 'Phaser wet mix'), K(ids.phaserRate, 'Rate', 'Phaser LFO rate (Hz)'),
       K(ids.phaserDepth, 'Depth', 'Phaser sweep depth'), K(ids.phaserFeedback, 'Feedbk', 'Phaser resonance feedback (bipolar)'),
       K(ids.phaserFreq, 'Freq', 'Phaser center frequency')], [], 0, 52);
-    const delayPingPong = this.makeToggle(ids.delayPingPong, 'PingPong', 'Bounce delay echoes between left and right');
+    const delayPingPong = this.makeToggle(ids.delayPingPong, 'Ping-Pong', 'Bounce delay echoes between left and right');
     group(2, 'Delay', [K(ids.delayMix, 'Mix', 'Delay wet mix'), K(ids.delayTime, 'Time', 'Delay time (ms)'),
       K(ids.delayFeedback, 'Feedbk', 'Delay feedback'), K(ids.delayTone, 'Tone', 'Delay feedback damping tone')], [delayPingPong], 70, 52);
     group(2, 'Reverb', [K(ids.reverbMix, 'Mix', 'Reverb wet mix'), K(ids.reverbSize, 'Size', 'Reverb room size'),
@@ -386,7 +386,10 @@ export class SynthPanel extends Component {
       const column = inner.reduced(2, 0);
       for (const c of grp.extras) {
         if (c === this.routesView) { c.setBounds(column); continue; }
-        const h = c instanceof ModChip ? chipH : ctrlH;
+        let h = c instanceof ModChip ? chipH : ctrlH;
+        // A toggle whose label won't fit beside its tick gets the rest of the column, tick over label.
+        if (c instanceof ToggleButton && theme.font(13).getStringWidthFloat(c.getButtonText()) + theme.scaledInt(28) > column.w)
+          h = column.h;
         c.setBounds(column.removeFromTop(Math.min(h, column.h)));
         column.removeFromTop(4);
       }

@@ -820,7 +820,15 @@ export class LayersView extends Component {
     if (l.blank) detail = 'or drop a node';
     else if (l.curveId !== 0) {
       const here = curveValueText(l.curve.range, curveOutput(l.curve, this.proc.displayFramePosition()));
-      detail = (detail ? detail + '   ' : '') + 'here: ' + here + (l.muted ? '   (muted)' : '');
+      const before = detail ? detail + '   ' : '';
+      detail = before + 'here: ' + here + (l.muted ? '   (muted)' : '');
+
+      // Muted and too narrow: say it shorter rather than cut it off.
+      const fits = () => g.getCurrentFont().getStringWidthFloat(detail) <= l.detailArea.w;
+      if (l.muted && !fits()) {
+        detail = before + here + ' (muted)';
+        if (!fits()) detail = 'muted';
+      }
     }
     g.drawText(detail, l.detailArea, Justification.centredLeft, true);
     this.paintCurveArea(g, l, colour.withAlpha(alpha));
