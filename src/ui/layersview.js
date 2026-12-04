@@ -13,7 +13,7 @@ import { compileProgram, runProgram, RegFrame, RegHarmonic } from '../core/compi
 import {
   Curve, CurveShape, CurvePoint, kNumCurveShapes, curveShapeName, curveShapeDescription, curveValue, tidyCurve, CurvePreset,
   kNumCurvePresets, curvePresetName, curvePreset, invertCurve, mirrorCurve, paintCurve, curveFromSamples, smoothSamples, smoothCurve,
-  curveOutput, curveValueText, makeCurveRange,
+  curveOutput, curveValueText, makeCurveRange, withRange,
 } from '../core/curve.js';
 import {
   BlendMode, kNumBlendModes, blendFunction, blendModeName, blendModeDescription, blendModeOf, isLayer, isBlankLayer, strengthCurveNode,
@@ -37,6 +37,16 @@ function setNewLayerStart(proc, menuResult) {
 const jlimit = (lo, hi, v) => Math.min(hi, Math.max(lo, v));
 const roundToInt = (v) => Math.floor(v + 0.5);
 const fixed2 = (v) => v.toFixed(2);
+
+/** A typed number; only plain numbers count ("abc" isn't 0). */
+function plainNumber(text) {
+  const t = String(text).trim();
+  return t !== '' && Number.isFinite(Number(t)) ? Number(t) : null;
+}
+
+function rangeMessage(range) {
+  return 'Range ' + curveValueText(range, range.low) + ' to ' + curveValueText(range, range.high);
+}
 
 function shortText(n, max = 30) {
   let t = toText(n);
@@ -97,7 +107,7 @@ function strokeDashed(g, path, dashes, thickness) {
 function smoothLevelName(level) { return ['Off', 'Low', 'Medium', 'High'][level] ?? 'Off'; }
 
 const LaneKind = Object.freeze({ Base: 0, Layer: 1, Automation: 2 });
-const Drag = Object.freeze({ None: 0, Paint: 1, Line: 2, Point: 3, Erase: 4, Ruler: 5, Resize: 6 });
+const Drag = Object.freeze({ None: 0, Paint: 1, Line: 2, Point: 3, Erase: 4, Ruler: 5, Resize: 6, Limit: 7 });
 const DropKind = Object.freeze({ None: 0, InsertLayer: 1, SetWave: 2, WrapWave: 3, SetMode: 4, SetStrength: 5, ConvertToCurve: 6, ReplaceBase: 7, WrapBase: 8 });
 // Generic: any other block, or a node dragged from the tree; it can be a layer's source.
 const DragRole = Object.freeze({ None: 0, Wave: 1, Shaper: 2, SpectralAdd: 3, SpectralFilter: 4, LayerBlock: 5, Strength: 6, Curve: 7, Generic: 8 });
@@ -113,7 +123,7 @@ function newLane(o) {
     curve: new Curve(), computed: [], bounds: e(), header: e(), area: e(), modeChip: e(), waveLabel: e(), detailArea: e(), muteButton: e(),
     upButton: e(), downButton: e(), removeButton: e(), actionButton: e(), expandButton: e(), resizeHandle: e(),
     soloButton: e(), mixButton: e(), // the base's preview buttons: Base only, Base + layers
-    highLabel: e(), lowLabel: e(), // the range's limits, at the left of the curve (click to edit)
+    highLabel: e(), lowLabel: e(), // the range's limits, at the right of the header (drag, or double-click to type)
     ...o,
   };
   l.heightKey = () => (l.kind === LaneKind.Layer ? l.nodeId : (l.kind === LaneKind.Automation ? l.curveId : 0));
@@ -219,6 +229,9 @@ export class LayersView extends Component {
     this.lineStart = new Point(); this.strokeMoved = false; this.strokeSnapped = false;
     this.gridValues = []; this.gridMin = 0; this.gridMax = 0; this.lastGrid = -1;
     this.eraseFrom = 0; this.eraseTo = 0; this.eraseAt = 0;
+    // Dragging a range limit (strokeStart holds the curve as it was): the top one (else the bottom one),
+    // where the drag has taken it before rounding, and the last mouse y.
+    this.limitHigh = false; this.limitValue = 0; this.limitLastY = 0;
     this.resizeKey = 0; this.resizeStartHeight = 0;
     this.hoverCurveId = 0; this.hoverPoint = -1; this.hoverResizeKey = 0; this.hoverErase = false; this.hoverFrame = 0;
     this.hoverSourceId = 0; // the layer whose source button is under the mouse
@@ -459,7 +472,23 @@ export class LayersView extends Component {
       l.header = l.bounds.withWidth(headerW);
       l.area = l.bounds.withTrimmedLeft(headerW + kGap).reduced(0, 3);
       l.resizeHandle = l.kind === LaneKind.Base ? new Rectangle() : l.bounds.withTop(l.bounds.getBottom() - 4).withHeight(8);
-      const row = l.header.withHeight(l.kind === LaneKind.Base ? h : defH).reduced(8, 4).withTrimmedLeft(4);
+      // The range's limits, at the right of the header beside the curve's top and bottom; the rows make room.
+      l.highLabel = new Rectangle(); l.lowLabel = new Rectangle();
+      let limitsW = 0;
+      if (LayersView.showsLimits(l)) {
+        const font = theme.font(10.5, true);
+        for (const value of [l.curve.range.high, l.curve.range.low])
+          limitsW = Math.max(limitsW, Math.ceil(font.getStringWidthFloat(curveValueText(l.curve.range, value))) + 10);
+        limitsW = jlimit(theme.scaledInt(30), theme.scaledInt(64), limitsW);
+        const lh = theme.scaledInt(14);
+        const x = l.header.getRight() - 4 - limitsW;
+        l.highLabel = new Rectangle(x, l.area.y + 2, limitsW, lh);
+        l.lowLabel = new Rectangle(x, l.area.getBottom() - 2 - lh, limitsW, lh);
+      }
+      // Row 1: the mode (or BASE / CURVE) and what it plays. Row 2: strength here, and the layer's buttons.
+      // A taller lane keeps them at its top.
+      const row = l.header.withHeight(l.kind === LaneKind.Base ? h : defH).withTrimmedRight(limitsW > 0 ? limitsW + 4 : 0)
+        .reduced(8, 4).withTrimmedLeft(4);
       const firstRow = l.kind === LaneKind.Base ? row.reduced(0, 2) : row.removeFromTop(Math.trunc(row.h / 2) + 1);
       const secondRow = row;
       l.modeChip = firstRow.removeFromLeft(theme.scaledInt(l.kind === LaneKind.Layer ? 74 : 52)).reduced(0, 1);
@@ -486,19 +515,6 @@ export class LayersView extends Component {
         secondRow.removeFromRight(6);
       }
       l.detailArea = l.kind === LaneKind.Base ? new Rectangle() : secondRow;
-      // The range's limits, at the top and bottom left of the curve.
-      l.highLabel = new Rectangle(); l.lowLabel = new Rectangle();
-      if (LayersView.showsLimits(l)) {
-        const font = theme.font(10.5, true);
-        const limitBox = (value, top) => {
-          const text = curveValueText(l.curve.range, value);
-          const w = Math.ceil(font.getStringWidthFloat(text)) + 10;
-          const lh = theme.scaledInt(14);
-          return new Rectangle(l.area.x + 3, top ? l.area.y + 2 : l.area.getBottom() - 2 - lh, Math.min(w, Math.trunc(l.area.w / 3)), lh);
-        };
-        l.highLabel = limitBox(l.curve.range.high, true);
-        l.lowLabel = limitBox(l.curve.range.low, false);
-      }
       l.actionButton = new Rectangle(); l.soloButton = new Rectangle(); l.mixButton = new Rectangle();
       if (l.kind === LaneKind.Base && hasLayers) {
         // Make layer at the right; while the base (or the whole stack) is selected, the preview buttons at the left.
@@ -761,17 +777,37 @@ export class LayersView extends Component {
       drawSmallButton(g, l.expandButton, tall, theme.accentBlue);
       drawExpandArrows(g, l.expandButton, tall, tall ? theme.accentBlue : theme.textDim);
     }
+    // A taller lane shows the scale beside its curve (in the limits' column, between them, when it has them).
+    const limits = !l.highLabel.isEmpty();
     if (tall) {
       const top = l.area.y + 3, bottom = l.area.getBottom() - 3;
-      const column = l.header.withTrimmedRight(6).withTrimmedLeft(l.header.w - 40);
+      const column = limits ? l.highLabel.withTop(l.header.y).withBottom(l.header.getBottom())
+        : l.header.withTrimmedRight(6).withTrimmedLeft(l.header.w - 40);
       g.setFont(theme.font(10));
       g.setColour(theme.textFaint);
       const steps = l.bounds.h >= 120 ? 4 : 2;
       for (let i = 0; i <= steps; ++i) {
         const v = i / steps;
         const y = bottom - v * (bottom - top);
-        if (y < l.bounds.y + LayersView.defaultLaneHeight() - 4) continue;
-        g.drawText(curveValueText(l.curve.range, l.curve.range.valueAt(v)), new Rectangle(column.x, y - 6, column.w, 12), Justification.centredRight, false);
+        if (limits ? (i === 0 || i === steps) : y < l.bounds.y + LayersView.defaultLaneHeight() - 4) continue; // the limits, or the header's rows, are there
+        g.drawText(curveValueText(l.curve.range, l.curve.range.valueAt(v)), new Rectangle(column.x, y - 6, column.w, 12),
+          limits ? Justification.centred : Justification.centredRight, false);
+      }
+    }
+    // The range's limits: drag one to change it, double-click to type it.
+    if (limits) {
+      const range = l.curve.range;
+      g.setFont(theme.font(10.5, true));
+      for (const high of [true, false]) {
+        const box = high ? l.highLabel : l.lowLabel;
+        const dragged = this.drag === Drag.Limit && this.dragCurveId === l.curveId && this.limitHigh === high;
+        const hot = dragged || (box.contains(this.lastMousePos) && this.isMouseOverOrDragging() && this.drag === Drag.None);
+        g.setColour(theme.background.withAlpha(hot ? 0.9 : 0.6));
+        theme.fillBox(g, box.toFloat(), 3);
+        g.setColour(dragged ? theme.accentBlue : (hot ? theme.textDim : theme.outline.brighter(0.2)));
+        theme.strokeBox(g, box.toFloat().reduced(0.5), 3, 1);
+        g.setColour(hot ? theme.text : theme.textDim);
+        g.drawText(curveValueText(range, high ? range.high : range.low), box, Justification.centred, false);
       }
     }
     if (l.heightKey() !== 0 && l.heightKey() === this.hoverResizeKey) {
@@ -884,21 +920,6 @@ export class LayersView extends Component {
     g.setColour(theme.accent.withAlpha(0.55));
     g.drawVerticalLine(Math.trunc(fx), a.y, a.getBottom());
 
-    // The range's limits: click one to change them.
-    if (!l.highLabel.isEmpty()) {
-      g.setFont(theme.font(10.5, true));
-      for (const high of [true, false]) {
-        const box = high ? l.highLabel : l.lowLabel;
-        const hot = box.contains(this.lastMousePos) && this.isMouseOverOrDragging() && this.drag === Drag.None;
-        g.setColour(theme.panelRaised.withAlpha(hot ? 0.95 : 0.8));
-        theme.fillBox(g, box.toFloat(), 3);
-        g.setColour(hot ? theme.textDim : theme.outline.brighter(0.2));
-        theme.strokeBox(g, box.toFloat().reduced(0.5), 3, 1);
-        g.setColour(hot ? theme.text : theme.textDim);
-        g.drawText(curveValueText(range, high ? range.high : range.low), box, Justification.centred, false);
-      }
-    }
-
     // Where the mouse is while drawing: the frame and the value.
     if (editing && (this.drag === Drag.Paint || this.drag === Drag.Line || this.drag === Drag.Point)) {
       const text = 'frame ' + fixed2(this.readoutFrame) + '  \u00b7  ' + curveValueText(range, range.valueAt(this.readoutHeight));
@@ -940,7 +961,11 @@ export class LayersView extends Component {
     if (r) { newHoverResize = r.heightKey(); cursor = MouseCursor.UpDownResizeCursor; tip = 'Drag to resize. Double-click to reset.'; }
     else if (this.rulerArea.contains(p)) { tip = 'Frame position'; cursor = H; }
     else if (l) {
-      if (l.highLabel.contains(p) || l.lowLabel.contains(p)) { newHoverLimit = true; cursor = H; tip = 'Range: click to edit'; }
+      if (l.highLabel.contains(p) || l.lowLabel.contains(p)) {
+        newHoverLimit = true;
+        cursor = MouseCursor.UpDownResizeCursor;
+        tip = (l.highLabel.contains(p) ? 'Max' : 'Min') + ': drag (Shift: fine). Double-click: type.';
+      }
       else if (l.area.contains(p) && l.curveId !== 0) {
         newHoverCurve = l.curveId;
         newHoverErase = e.mods.isCommandDown() && !e.mods.isShiftDown();
@@ -1092,7 +1117,18 @@ export class LayersView extends Component {
       this.toggleTall(lane);
       return;
     }
-    if (lane.highLabel.contains(p) || lane.lowLabel.contains(p)) { this.editRange(lane); return; }
+    if (lane.highLabel.contains(p) || lane.lowLabel.contains(p)) {
+      // Drag a limit up or down (one undo step).
+      this.drag = Drag.Limit;
+      this.dragCurveId = lane.curveId;
+      this.strokeStart = lane.curve.clone();
+      this.limitHigh = lane.highLabel.contains(p);
+      this.limitValue = this.limitHigh ? lane.curve.range.high : lane.curve.range.low;
+      this.limitLastY = p.y;
+      proc.beginCurveEdit(this.dragCurveId);
+      this.repaint();
+      return;
+    }
     if (lane.kind === LaneKind.Automation && lane.removeButton.contains(p)) { proc.removeAutomation(lane.curveId); return; }
     if (lane.kind === LaneKind.Layer) {
       if (lane.modeChip.contains(p)) { this.showModeMenu(lane); return; }
@@ -1202,6 +1238,11 @@ export class LayersView extends Component {
       return;
     }
     if (this.drag === Drag.Resize) { this.setLaneHeight(this.resizeKey, this.resizeStartHeight + e.getDistanceFromDragStartY()); return; }
+    if (this.drag === Drag.Limit) {
+      this.dragLimit(this.limitLastY - e.y, e.mods.isShiftDown());
+      this.limitLastY = e.y;
+      return;
+    }
     if (this.drag === Drag.None) return;
     let lane = null;
     for (const l of this.lanes) if (l.curveId === this.dragCurveId) lane = l;
@@ -1277,14 +1318,18 @@ export class LayersView extends Component {
   mouseUp(e) {
     const was = this.drag;
     this.drag = Drag.None;
-    if (was === Drag.Paint || was === Drag.Line || was === Drag.Point || was === Drag.Erase) this.proc.endCurveEdit();
+    if (was === Drag.Paint || was === Drag.Line || was === Drag.Point || was === Drag.Erase || was === Drag.Limit) this.proc.endCurveEdit();
+    if (was === Drag.Limit) {
+      const n = this.proc.document().findAnywhere(this.dragCurveId);
+      if (n && !n.curve.range.equals(this.strokeStart.range)) this.proc.setStatus(rangeMessage(n.curve.range));
+    }
     if (was === Drag.Erase) this.mouseMove(e);
     this.repaint();
   }
 
   mouseDoubleClick(e) {
     const was = this.drag;
-    if (was === Drag.Paint || was === Drag.Line || was === Drag.Point || was === Drag.Erase) this.proc.endCurveEdit();
+    if (was === Drag.Paint || was === Drag.Line || was === Drag.Point || was === Drag.Erase || was === Drag.Limit) this.proc.endCurveEdit();
     this.drag = Drag.None;
     if (was === Drag.Erase || e.mods.isCommandDown()) return;
     const p = e.getPosition();
@@ -1292,6 +1337,7 @@ export class LayersView extends Component {
     if (r) { this.setLaneHeight(r.heightKey(), LayersView.defaultLaneHeight()); return; }
     const lane = this.laneAt(p);
     if (!lane) return;
+    if (lane.highLabel.contains(p) || lane.lowLabel.contains(p)) { this.editLimit(lane, lane.highLabel.contains(p)); return; }
     if (lane.area.contains(p) && lane.curveId !== 0) {
       const c = lane.curve.clone();
       const point = this.pointAt(lane, p);
@@ -1407,16 +1453,46 @@ export class LayersView extends Component {
     const id = lane.curveId;
     const anchor = lane.highLabel.isEmpty() ? lane.area.withWidth(Math.min(40, lane.area.w)) : lane.highLabel;
     TextPrompt.show(this, anchor, 'Range', ['Min', 'Max'], [formatNumber(range.low), formatNumber(range.high)], (v) => {
-      // Only plain numbers count ("abc" isn't 0).
-      const number = (text) => {
-        const t = String(text).trim();
-        return t !== '' && Number.isFinite(Number(t)) ? Number(t) : null;
-      };
-      const low = number(v[0]), high = number(v[1]);
+      const low = plainNumber(v[0]), high = plainNumber(v[1]);
       const r = low !== null && high !== null ? makeCurveRange(low, high, range.whole) : null;
       if (!r) { this.proc.setStatus('Invalid range'); return; }
       this.proc.setCurveRange(id, r);
     });
+  }
+
+  /** Asks for one of a curve's limits (double-click on it). */
+  editLimit(lane, high) {
+    if (lane.curveId === 0) return;
+    const range = lane.curve.range.clone();
+    const id = lane.curveId;
+    const name = high ? 'Max' : 'Min';
+    TextPrompt.show(this, high ? lane.highLabel : lane.lowLabel, 'Range', [name], [formatNumber(high ? range.high : range.low)], (v) => {
+      // Typed past the other limit, the two swap.
+      const value = plainNumber(v[0]);
+      const r = value !== null ? makeCurveRange(high ? range.low : value, high ? value : range.high, range.whole) : null;
+      if (!r) { this.proc.setStatus('Invalid range'); return; }
+      this.proc.setCurveRange(id, r);
+    });
+  }
+
+  /** Moves the dragged limit by dy pixels (up = more; Shift: fine steps) and shows the curve with it. */
+  dragLimit(dy, fine) {
+    const start = this.strokeStart.range;
+    const span = Math.abs(start.high - start.low);
+    // A drag of 100 pixels moves a limit by the range's width (Shift: a tenth of that); whole numbers move
+    // at least one per 8 pixels (Shift: 20).
+    let perPixel = Math.max(span, 1.0e-6) / (fine ? 1000 : 100);
+    if (start.whole) perPixel = Math.max(perPixel, fine ? 0.05 : 0.125);
+    this.limitValue += dy * perPixel;
+    // Rounded to the step a pixel makes, and kept clear of the other limit.
+    const step = start.whole ? 1 : Math.pow(10, Math.floor(Math.log10(perPixel)));
+    let value = Math.round(this.limitValue / step) * step;
+    const kept = this.limitHigh ? Math.max(value, start.low + step) : Math.min(value, start.high - step);
+    if (kept !== value) this.limitValue = value = kept; // dragging back moves it at once
+    const range = start.clone();
+    if (this.limitHigh) range.high = Math.fround(value); else range.low = Math.fround(value);
+    this.proc.updateCurveEdit(withRange(this.strokeStart, range));
+    this.repaint();
   }
 
   showLaneMenu(lane, frameAtMouse, pointAtMouse) {
