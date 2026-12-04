@@ -29,6 +29,24 @@ function drawFrameRoute(g, slider, centre, arcRadius, lineW, sliderPos, startAng
   }
 }
 
+/** The lit part of a knob's track: a gradient along the arc, from the fill colour at the zero end to a
+    much lighter one at the value. Drawn in short pieces, as there is no angular gradient. */
+function strokeLitArc(g, c, radius, zeroAngle, angle, width, fill, capStyle) {
+  const from = fill.brighter(style.light ? 0 : 0.1);
+  const to = fill.brighter(style.light ? 0.6 : 0.8);
+  const pieces = Math.max(2, Math.ceil(Math.abs(angle - zeroAngle) / 0.1));
+  const step = (angle - zeroAngle) / pieces;
+  const overlap = (step > 0 ? 0.5 : -0.5) / radius; // hides the seams between pieces
+  for (let i = 0; i < pieces; ++i) {
+    const a0 = zeroAngle + step * i;
+    const a1 = zeroAngle + step * (i + 1) + (i < pieces - 1 ? overlap : 0);
+    const piece = new Path();
+    piece.addCentredArc(c.x, c.y, radius, radius, 0, a0, a1, true);
+    g.setColour(from.interpolatedWith(to, i / (pieces - 1)));
+    g.strokePath(piece, new PathStrokeType(width, PathStrokeType.curved, capStyle));
+  }
+}
+
 function drawCap(g, c, capR, angle, enabled, darkCap) {
   g.setColour(Colours.black.withAlpha(style.light ? 0.22 : 0.5));
   g.fillEllipse(new Rectangle(capR * 2 + 1, capR * 2 + 1).withCentre(c.translated(0, 1.5)));
@@ -67,7 +85,7 @@ function drawKnobStyle(g, box, sliderPos, startAngle, endAngle, zeroAngle, slide
       arcR = R - 1;
       const track = new Path(); track.addCentredArc(c.x, c.y, arcR, arcR, 0, startAngle, endAngle, true);
       g.setColour(theme.outline); g.strokePath(track, new PathStrokeType(2));
-      if (moved) { const v = new Path(); v.addCentredArc(c.x, c.y, arcR, arcR, 0, lo, hi, true); strokeGlow(g, v, fill, 2, 0.5); }
+      if (moved) { const v = new Path(); v.addCentredArc(c.x, c.y, arcR, arcR, 0, lo, hi, true); strokeGlow(g, v, fill, 2, 0.5); strokeLitArc(g, c, arcR, zeroAngle, angle, 2, fill, PathStrokeType.rounded); }
       drawCap(g, c, R - 5, angle, enabled, style.light);
       break;
     }
@@ -76,10 +94,7 @@ function drawKnobStyle(g, box, sliderPos, startAngle, endAngle, zeroAngle, slide
       arcR = R; lineW = 1.5;
       const track = new Path(); track.addCentredArc(c.x, c.y, R, R, 0, startAngle, endAngle, true);
       g.setColour(theme.outline); g.strokePath(track, new PathStrokeType(1));
-      if (moved) {
-        const v = new Path(); v.addCentredArc(c.x, c.y, R, R, 0, lo, hi, true);
-        g.setColour(fill); g.strokePath(v, new PathStrokeType(1.5, PathStrokeType.curved, PathStrokeType.rounded));
-      }
+      if (moved) strokeLitArc(g, c, R, zeroAngle, angle, 1.5, fill, PathStrokeType.rounded);
       const faceR = R - 5;
       g.setColour(style.light ? theme.panelRaised : theme.panelRaised.brighter(0.05));
       g.fillEllipse(new Rectangle(faceR * 2, faceR * 2).withCentre(c));
@@ -95,7 +110,7 @@ function drawKnobStyle(g, box, sliderPos, startAngle, endAngle, zeroAngle, slide
       for (let i = 0; i < leds; ++i) {
         const a = startAngle + (endAngle - startAngle) * i / (leds - 1);
         const lit = moved && a >= lo - 0.02 && a <= hi + 0.02;
-        const colour = style.tint === Tint.Level ? ramp(i / (leds - 1)) : fill;
+        const colour = (style.tint === Tint.Level ? ramp(i / (leds - 1)) : fill).brighter(0.2);
         const p = c.getPointOnCircumference(R - d * 0.5, a);
         if (lit) { g.setColour(colour.withAlpha(0.25)); g.fillEllipse(new Rectangle(d * 2.2, d * 2.2).withCentre(p)); }
         g.setColour(lit ? colour : theme.outline.withAlpha(0.8));
@@ -217,9 +232,7 @@ export class LookAndFeel extends LookAndFeelV4 {
         g.setColour(fill.withAlpha(0.12 * style.glow)); g.strokePath(value, new PathStrokeType(lineW + 5 * style.glow, PathStrokeType.curved, capStyle));
         g.setColour(fill.withAlpha(0.25 * style.glow)); g.strokePath(value, new PathStrokeType(lineW + 2 * style.glow, PathStrokeType.curved, capStyle));
       }
-      if (isGradient() && fill.equals(theme.accent)) g.setGradientFill(new ColourGradient(theme.accent, bounds.x, bounds.getBottom(), theme.accent2, bounds.getRight(), bounds.y, false));
-      else g.setColour(fill);
-      g.strokePath(value, new PathStrokeType(lineW, PathStrokeType.curved, capStyle));
+      strokeLitArc(g, centre, arcRadius, zeroAngle, angle, lineW, fill, capStyle);
     }
     const tip = centre.getPointOnCircumference(arcRadius * (style.light ? 0.5 : 0.62), angle);
     const from = style.corner === Corner.Chamfer ? centre.getPointOnCircumference(arcRadius * 0.2, angle) : centre;
@@ -228,7 +241,7 @@ export class LookAndFeel extends LookAndFeelV4 {
     if (style.glow > 0.01 && slider.isEnabled()) {
       const end = centre.getPointOnCircumference(arcRadius, angle);
       g.setColour(fill.withAlpha(0.35 * style.glow)); g.fillEllipse(new Rectangle(lineW * 2.4, lineW * 2.4).withCentre(end));
-      g.setColour(fill.brighter(0.6)); g.fillEllipse(new Rectangle(lineW * 0.9, lineW * 0.9).withCentre(end));
+      g.setColour(fill.brighter(1.5)); g.fillEllipse(new Rectangle(lineW * 0.9, lineW * 0.9).withCentre(end));
     }
     drawFrameRoute(g, slider, centre, arcRadius, lineW, sliderPos, startAngle, endAngle);
   }
