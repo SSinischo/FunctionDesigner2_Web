@@ -23,19 +23,10 @@ export const positionText = (tick) => String(tick / kHarmonicTicks);
 export const stepText = (step) => (step >= kHarmonicTicks ? step / kHarmonicTicks + 'x' : '1/' + kHarmonicTicks / step + 'x');
 
 /** The loudest harmonic in the whole wavetable: the view's full height, so moving the frame shows real level changes. */
-/** The line under the legend: it takes a second line only when it needs one, leaving the help below its room. */
+/** The line under the legend: it takes a second line only when it needs one and there's room. */
 function drawStateLine(g, labels, text) {
   const wraps = labels.h >= theme.scaledInt(26) && g.getCurrentFont().getStringWidthFloat(text) * 0.85 > labels.w;
   g.drawFittedText(text, labels.removeFromTop(Math.min(labels.h, theme.scaledInt(wraps ? 28 : 14))), Justification.topLeft, wraps ? 2 : 1, 0.85);
-}
-
-/** The help at the bottom of the labels: only the lines that fit whole. */
-function drawHelpLines(g, labels, lines) {
-  const lineHeight = theme.scaledInt(11);
-  for (const line of lines) {
-    if (labels.h < lineHeight) break;
-    g.drawFittedText(line, labels.removeFromTop(lineHeight), Justification.centredLeft, 1, 0.85);
-  }
 }
 
 function viewPeak(r) {
@@ -337,9 +328,6 @@ export class HarmonicsView extends Component {
         if (r && !r.usesFrame) where += ' (all frames alike)';
         drawStateLine(g, labels, where);
       }
-      g.setColour(theme.textFaint);
-      g.setFont(theme.font(10.5));
-      drawHelpLines(g, labels, ['click: copy / draw new', 'right-click: options']);
     }
     theme.drawPlotBackground(g, this.barsArea.toFloat().expanded(4, 3), 5);
     this.paintGrid(g);
@@ -387,9 +375,6 @@ export class HarmonicsView extends Component {
         g.setColour(theme.textDim);
         drawStateLine(g, labels, this.isPhaseView() ? '0 to 360' + DEG + ', every frame' : 'same at every frame');
       }
-      g.setColour(theme.textFaint);
-      g.setFont(theme.font(10.5));
-      drawHelpLines(g, labels, ['drag: draw', 'right-click: options']);
     }
     const field = this.barsArea.toFloat().expanded(4, 3);
     theme.drawPlotBackground(g, field, 5);
